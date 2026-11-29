@@ -9,7 +9,7 @@ const deviceStates = {
 } as const;
 const capabilityNames: Record<string, string> = {
   display: 'Tela', touch: 'Toque', snapshots: 'Snapshots', progressArc: 'Medidores em arco',
-  schemaVersions: 'Versões de esquema', catalogVersions: 'Versões de catálogo',
+  schemaVersions: 'Versões de esquema', catalogVersions: 'Versões de catálogo', layoutModes: 'Adicionar e restaurar telas',
 };
 type Props = { api: AdminApi; refresh: number; reload: () => void };
 
@@ -35,6 +35,7 @@ function SnapshotSummary({ label, reference, name }: { label: string; reference:
 }
 
 function AssignRevision({ device, path, api, refresh, reload }: Props & { device: Device; path: string }) {
+  const [mode, setMode] = useState<'append' | 'replace'>('append');
   const [selectedProfile, setSelectedProfile] = useState('');
   const [selectedRevision, setSelectedRevision] = useState('');
   const [profileOffset, setProfileOffset] = useState(0);
@@ -45,13 +46,15 @@ function AssignRevision({ device, path, api, refresh, reload }: Props & { device
   const action = useAction();
   const profile = profiles.value?.items.find(item => item.id === selectedProfile);
   const revision = revisions.value?.items.find(item => String(item.revision) === selectedRevision);
+  const canAdd = device.capabilities.layoutModes === true;
   return <form className="stack" onSubmit={event => {
     event.preventDefault();
-    if (!profile || !revision) return;
+    if (!profile || !revision || (mode === 'append' && !canAdd)) return;
+    if (mode === 'replace' && !window.confirm('Exibir somente as páginas da revisão selecionada neste painel?')) return;
     void action.perform(async () => {
-      await api.write('PUT', path + '/assignment', { profileId: profile.id, revision: revision.revision });
+      await api.write('PUT', path + '/assignment', { profileId: profile.id, revision: revision.revision, mode });
       reload();
-    }, 'Revisão atribuída. A aplicação é confirmada pelo painel.');
+    }, 'Alteração solicitada. Acompanhe a confirmação em Revisão aplicada.');
   }}>
     <h3>Atribuir revisão</h3>
     <ActionFeedback action={action} />
@@ -77,7 +80,19 @@ function AssignRevision({ device, path, api, refresh, reload }: Props & { device
     </label>
     {revisions.value && <Pager data={revisions.value} onChange={offset => { setSelectedRevision(''); setRevisionOffset(offset); }} />}
     {profile && revisions.value?.total === 0 && <p className="muted">Publique uma revisão desse perfil para atribuí-la.</p>}
-    <button className="primary" disabled={action.busy || !profile || !revision || device.state === 'revoked'}>Atribuir ao painel</button>
+    <label>Como aplicar
+      <select value={mode} disabled={action.busy} onChange={event => setMode(event.target.value === 'replace' ? 'replace' : 'append')}>
+        <option value="append">Adicionar às telas existentes</option>
+        <option value="replace">Substituir todas as telas</option>
+      </select>
+    </label>
+    <p className="muted">{mode === 'append'
+      ? canAdd ? 'Mantém as páginas da configuração atual e acrescenta as da revisão escolhida.'
+        : 'Atualize o firmware do painel para adicionar páginas.'
+      : 'O painel passa a exibir somente as páginas desta revisão.'}</p>
+    <button className="primary" disabled={action.busy || !profile || !revision || device.state === 'revoked' || (mode === 'append' && !canAdd)}>
+      {mode === 'append' ? 'Adicionar páginas' : 'Substituir telas'}
+    </button>
   </form>;
 }
 
@@ -87,6 +102,7 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
   const otherApplied = device?.applied && device.applied.profileId !== device.desired?.profileId ? device.applied : null;
   const applied = useResource<Profile>(api, otherApplied ? entityPath('/profiles', otherApplied.profileId) : null, refresh);
   const action = useAction();
+  const restore = useAction();
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get('name')).trim();
@@ -125,6 +141,21 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
           : <p className="muted">{device.capabilities.snapshots === false
             ? 'O firmware atual não aplica snapshots.'
             : 'A atribuição fica disponível quando o firmware anunciar suporte a snapshots.'}</p>)}
+        {device.state !== 'revoked' && device.capabilities.snapshots === true && <div className="detail-section stack">
+          <ActionFeedback action={restore} />
+          <p className="muted">Reabre o menu original e mantém o pareamento, o Wi-Fi e os perfis publicados.</p>
+          {device.capabilities.layoutModes !== true && <p className="muted">Atualize o firmware para liberar a restauração.</p>}
+          <div className="actions">
+            <button type="button" disabled={restore.busy || device.capabilities.layoutModes !== true}
+              onClick={() => {
+                if (!window.confirm('Restaurar o menu e as telas de fábrica deste painel?')) return;
+                void restore.perform(async () => {
+                  await api.write('POST',path + '/factory-layout');
+                  reload();
+                },'Restauração solicitada. Aguarde Telas de fábrica em Revisão aplicada.');
+              }}>Restaurar telas de fábrica</button>
+          </div>
+        </div>}
       </div>}
       <div className="detail-section stack">
         <ActionFeedback action={action} />

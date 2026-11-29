@@ -14,7 +14,7 @@ import {
 import type { Live } from './live.ts';
 import {
   assignRevision, createProfile, deleteProfile, listProfiles, listRevisions,
-  publishProfile, readAssignedSnapshot, readDraft, readProfile, readRevision, renameProfile, replaceDraft,
+  publishProfile, readAssignedSnapshot, readDraft, readProfile, readRevision, renameProfile, replaceDraft, restoreFactoryLayout,
 } from './profiles.ts';
 
 type Context = {
@@ -311,8 +311,14 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
     respond(response,200,readRevision(db,params.id,revision));
   });
   route('PUT','/api/v1/panels/:id/assignment','write',async context => {
-    const {profileId,revision} = await input(context,'Assignment');
-    const snapshot = assignRevision(db,context.params.id,profileId,revision);
+    const {profileId,revision,mode} = await input(context,'Assignment');
+    const snapshot = assignRevision(db,context.params.id,profileId,revision,mode);
+    live.announce(context.params.id,snapshot);
+    live.notify('device.changed',{id:context.params.id});
+    respond(context.response,200,snapshot);
+  });
+  route('POST','/api/v1/panels/:id/factory-layout','write',context => {
+    const snapshot = restoreFactoryLayout(db,context.params.id);
     live.announce(context.params.id,snapshot);
     live.notify('device.changed',{id:context.params.id});
     respond(context.response,200,snapshot);

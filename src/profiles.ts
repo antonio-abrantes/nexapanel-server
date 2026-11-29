@@ -1,11 +1,15 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { encodeSnapshot } from '../contracts/v1/constraints.mjs';
 import { assertContract, HttpError } from './contracts.ts';
 import { transaction } from './database.ts';
 import { findDevice, snapshotRef } from './devices.ts';
 
-type Draft = { pages: { widgets: { actionId?: string; kind: string; props: { variant?: string } }[] }[] };
+type Widget = { actionId?: string; kind: string; props: { variant?: string; targetPageId?: string } };
+type Page = { id: string; title: string; widgets: Widget[] };
+type Draft = { pages: Page[]; navigation: { mode: string; pageIntervalMs: number; idleResumeMs: number; homePageId?: string } };
+type Snapshot = Draft & { profileId: string; revision: number; layoutMode?: 'append' | 'replace' | 'factory' };
+type AssignmentMode = 'append' | 'replace';
 export type SnapshotRef = { profileId: string; revision: number; snapshotHash: string };
 type RevisionRow = { profile_id: string; revision: number; hash: string; bytes: Uint8Array };
 const emptyDraft = {
@@ -13,6 +17,8 @@ const emptyDraft = {
   navigation: { mode:'hybrid',pageIntervalMs:10000,idleResumeMs:30000 },
   pages: [{ id:'home',title:'Início',widgets:[] }],
 };
+const factoryProfile = 'layout-factory';
+export const isPanelLayout = (id: string) => id.startsWith('layout-');
 
 export function readProfile(db: DatabaseSync, id: string) {
   const row = db.prepare('SELECT id,name FROM profiles WHERE id=?').get(id) as { id: string; name: string } | undefined;
@@ -21,8 +27,9 @@ export function readProfile(db: DatabaseSync, id: string) {
 }
 
 export function listProfiles(db: DatabaseSync, offset: number, limit: number) {
-  const items = db.prepare('SELECT id,name FROM profiles ORDER BY created_at DESC,id LIMIT ? OFFSET ?').all(limit,offset);
-  const total = Number(db.prepare('SELECT count(*) AS n FROM profiles').get()?.n);
+  const items = db.prepare("SELECT id,name FROM profiles WHERE id NOT LIKE 'layout-%' ORDER BY created_at DESC,id LIMIT ? OFFSET ?")
+    .all(limit,offset);
+  const total = Number(db.prepare("SELECT count(*) AS n FROM profiles WHERE id NOT LIKE 'layout-%'").get()?.n);
   return {items,offset,total};
 }
 
@@ -37,12 +44,14 @@ export function createProfile(db: DatabaseSync, name: string) {
 }
 
 export function renameProfile(db: DatabaseSync, id: string, name: string) {
+  if (isPanelLayout(id)) throw new HttpError(409,'conflict','Este layout pertence à configuração de um painel.');
   const result = db.prepare('UPDATE profiles SET name=? WHERE id=?').run(name,id);
   if (!result.changes) throw new HttpError(404,'not_found','Perfil inexistente.');
   return { id,name };
 }
 
 export function deleteProfile(db: DatabaseSync, id: string) {
+  if (isPanelLayout(id)) throw new HttpError(409,'conflict','Este layout pertence à configuração de um painel.');
   transaction(db, () => {
     readProfile(db,id);
     const referenced = db.prepare('SELECT 1 FROM assignments WHERE profile_id=? UNION ALL SELECT 1 FROM applied_snapshots WHERE profile_id=? LIMIT 1').get(id,id);
@@ -107,28 +116,109 @@ export function listRevisions(db: DatabaseSync, id: string, offset: number, limi
   return { items,offset,total };
 }
 
-export function assignRevision(db: DatabaseSync, panelId: string, profileId: string, revision: number): SnapshotRef {
+function assignmentLimits(db: DatabaseSync, panelId: string) {
+  const panel = findDevice(db,panelId,'panel');
+  if (panel.revoked_at) throw new HttpError(409,'revoked','Painel revogado.');
+  const capabilities = panel.capabilities ? JSON.parse(panel.capabilities) : {};
+  const limits = panel.limits_json ? JSON.parse(panel.limits_json) : {};
+  if (capabilities.snapshots === false ||
+      (capabilities.schemaVersions && !capabilities.schemaVersions.includes(1)) ||
+      (capabilities.catalogVersions && !capabilities.catalogVersions.includes(1)) ||
+      (limits.width !== undefined && limits.width < 320) || (limits.height !== undefined && limits.height < 240))
+    throw new HttpError(409,'catalog_incompatible','O painel não anunciou suporte a este snapshot.');
+  return { capabilities, limits };
+}
+
+function validateAssignment(snapshot: Snapshot, target: ReturnType<typeof assignmentLimits>) {
+  assertContract('Snapshot',snapshot);
+  if (snapshot.layoutMode !== undefined && target.capabilities.layoutModes !== true)
+    throw new HttpError(409,'catalog_incompatible','Atualize o firmware do painel para usar esta opção de telas.');
+  if (target.capabilities.snapshots !== undefined && target.capabilities.progressArc !== true &&
+      snapshot.pages.some(page => page.widgets.some(widget => widget.kind === 'progress' && widget.props.variant === 'arc')))
+    throw new HttpError(409,'catalog_incompatible','O painel não anunciou suporte a arcos.');
+  return encodeSnapshot(snapshot,target.limits,target.capabilities);
+}
+
+function saveAssignment(db: DatabaseSync, panelId: string, reference: SnapshotRef) {
+  db.prepare('INSERT INTO assignments VALUES (?,?,?,?) ON CONFLICT(panel_id) DO UPDATE SET profile_id=excluded.profile_id,revision=excluded.revision,updated_at=excluded.updated_at')
+    .run(panelId,reference.profileId,reference.revision,Date.now());
+  return reference;
+}
+
+function scopedPages(snapshot: Snapshot) {
+  if (isPanelLayout(snapshot.profileId)) return snapshot;
+  const ids = new Map(snapshot.pages.map(page => [page.id,
+    'page-' + createHash('sha256').update(snapshot.profileId).update('\0').update(page.id).digest('hex').slice(0,32)]));
+  const navigation = { ...snapshot.navigation };
+  if (navigation.homePageId) navigation.homePageId = ids.get(navigation.homePageId)!;
+  return { ...snapshot,navigation,pages:snapshot.pages.map(page => ({
+    ...page,id:ids.get(page.id)!,
+    widgets:page.widgets.map(widget => {
+      const target = widget.props.targetPageId;
+      return widget.kind === 'button' && target
+        ? { ...widget,props:{ ...widget.props,targetPageId:ids.get(target)! } }
+        : widget;
+    }),
+  })) };
+}
+
+function storePanelLayout(db: DatabaseSync, panelId: string, snapshot: Snapshot, name: string,
+                          target: ReturnType<typeof assignmentLimits>, previous: SnapshotRef | null) {
+  const encoded = validateAssignment(snapshot,target);
+  if (previous?.profileId === snapshot.profileId && previous.snapshotHash === encoded.snapshotHash) return previous;
+  const last = db.prepare('SELECT max(revision) AS n FROM revisions WHERE profile_id=?').get(snapshot.profileId);
+  const revision = Number(last?.n ?? 0) + 1;
+  assertContract('Revision',revision);
+  const bytes = encodeSnapshot({ ...snapshot,revision },target.limits,target.capabilities);
+  const now = Date.now();
+  db.prepare('INSERT OR IGNORE INTO profiles VALUES (?,?,?)').run(snapshot.profileId,name,now);
+  db.prepare('INSERT INTO revisions (profile_id,revision,hash,bytes,created_at) VALUES (?,?,?,?,?)')
+    .run(snapshot.profileId,revision,bytes.snapshotHash,bytes.bytes,now);
+  return saveAssignment(db,panelId,{ profileId:snapshot.profileId,revision,snapshotHash:bytes.snapshotHash });
+}
+
+export function assignRevision(db: DatabaseSync, panelId: string, profileId: string, revision: number,
+                               mode: AssignmentMode): SnapshotRef {
   return transaction(db, () => {
-    const panel = findDevice(db,panelId,'panel');
-    if (panel.revoked_at) throw new HttpError(409,'revoked','Painel revogado.');
+    const target = assignmentLimits(db,panelId);
+    if (isPanelLayout(profileId)) throw new HttpError(404,'not_found','Perfil publicado inexistente.');
     const row = requireRevision(db,profileId,revision);
-    const capabilities = panel.capabilities ? JSON.parse(panel.capabilities) : {};
-    const limits = panel.limits_json ? JSON.parse(panel.limits_json) : {};
-    if (capabilities.snapshots === false ||
-        (capabilities.schemaVersions && !capabilities.schemaVersions.includes(1)) ||
-        (capabilities.catalogVersions && !capabilities.catalogVersions.includes(1)) ||
-        (limits.width !== undefined && limits.width < 320) || (limits.height !== undefined && limits.height < 240)) {
-      throw new HttpError(409,'catalog_incompatible','O painel não anunciou suporte a este snapshot.');
+    const selected = JSON.parse(Buffer.from(row.bytes).toString('utf8')) as Snapshot;
+    if (mode === 'replace') {
+      validateAssignment(selected,target);
+      return saveAssignment(db,panelId,{ profileId,revision,snapshotHash:row.hash });
     }
-    const snapshot = JSON.parse(Buffer.from(row.bytes).toString('utf8'));
-    if (panel.capabilities && capabilities.progressArc !== true &&
-        snapshot.pages.some((page: Draft['pages'][number]) => page.widgets.some(widget => widget.kind === 'progress' && widget.props.variant === 'arc'))) {
-      throw new HttpError(409,'catalog_incompatible','O painel não anunciou suporte a arcos.');
+
+    if (target.capabilities.layoutModes !== true)
+      throw new HttpError(409,'catalog_incompatible','Atualize o firmware do painel para adicionar páginas.');
+    const previous = snapshotRef(db,panelId,'desired') ?? null;
+    const current = previous ? readRevision(db,previous.profileId,previous.revision) as Snapshot : undefined;
+    const base = current && current.layoutMode !== 'factory' ? scopedPages(current) : undefined;
+    const incoming = scopedPages(selected);
+    const merged = new Map((base?.pages ?? []).map(page => [page.id,page]));
+    for (const page of incoming.pages) {
+      if (!merged.has(page.id)) merged.set(page.id,page);
     }
-    encodeSnapshot(snapshot,limits,capabilities);
-    db.prepare('INSERT INTO assignments VALUES (?,?,?,?) ON CONFLICT(panel_id) DO UPDATE SET profile_id=excluded.profile_id,revision=excluded.revision,updated_at=excluded.updated_at')
-      .run(panelId,profileId,revision,Date.now());
-    return { profileId,revision,snapshotHash:row.hash };
+    if (previous && base && merged.size === base.pages.length) return previous;
+    const composite = {
+      ...(base ?? incoming),profileId:'layout-'+panelId,
+      revision:previous?.profileId === 'layout-'+panelId ? previous.revision : 1,
+      layoutMode:base ? base.layoutMode ?? 'replace' : 'append',
+      pages:[...merged.values()],
+    } satisfies Snapshot;
+    return storePanelLayout(db,panelId,composite,'Telas personalizadas',target,previous);
+  });
+}
+
+export function restoreFactoryLayout(db: DatabaseSync, panelId: string): SnapshotRef {
+  return transaction(db, () => {
+    const target = assignmentLimits(db,panelId);
+    const previous = snapshotRef(db,panelId,'desired') ?? null;
+    const snapshot = { ...snapshotValue(factoryProfile,1,emptyDraft),layoutMode:'factory' } as Snapshot;
+    validateAssignment(snapshot,target);
+    const existing = db.prepare('SELECT hash FROM revisions WHERE profile_id=? AND revision=1').get(factoryProfile);
+    if (existing) return saveAssignment(db,panelId,{profileId:factoryProfile,revision:1,snapshotHash:String(existing.hash)});
+    return storePanelLayout(db,panelId,snapshot,'Telas de fábrica',target,previous);
   });
 }
 

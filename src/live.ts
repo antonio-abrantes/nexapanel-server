@@ -7,7 +7,7 @@ import { authenticate, bearer, type Session } from './auth.ts';
 import type { Clock, ClockMetrics } from './clock.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import { requireDevice, snapshotRef, type Kind } from './devices.ts';
-import { confirmApplied, type SnapshotRef } from './profiles.ts';
+import { confirmApplied, isPanelLayout, type SnapshotRef } from './profiles.ts';
 import { createTransport, handshakeKey } from './ws-transport.ts';
 
 type Envelope = {
@@ -17,7 +17,7 @@ type Envelope = {
 type Connection = {
   id: string; deviceId: string; kind: Kind; sessionId: string; welcomed: boolean;
   received: number; sent: number; lastSeen: number; updated: number; heartbeat: number;
-  maxBytes: number; snapshots: boolean; transport: ReturnType<typeof createTransport>;
+  maxBytes: number; snapshots: boolean; layoutModes: boolean; transport: ReturnType<typeof createTransport>;
 };
 
 const { heartBeatIntervalMs, offlineTimeoutMs, wsMessageBytes } = catalog.limits;
@@ -74,7 +74,7 @@ export function createLive(db: DatabaseSync, clock: Clock) {
     const connection = connected.get(id);
     if (!connection?.snapshots) return;
     const target = reference ?? snapshotRef(db,id,'desired');
-    if (target) send(connection,'snapshot.available',target);
+    if (target && (connection.layoutModes || !isPanelLayout(target.profileId))) send(connection,'snapshot.available',target);
   }
 
   function sendClock(connection: Connection, metrics: ClockMetrics) {
@@ -134,6 +134,7 @@ export function createLive(db: DatabaseSync, clock: Clock) {
       const previous = connected.get(connection.id);
       connection.maxBytes = Math.min(wsMessageBytes,payload.limits.maxMessageBytes);
       connection.snapshots = connection.kind === 'panel' && payload.capabilities.snapshots === true;
+      connection.layoutModes = connection.snapshots && payload.capabilities.layoutModes === true;
       connection.received = message.sequence;
       connection.lastSeen = connection.updated = connection.heartbeat = now;
       db.prepare('UPDATE devices SET capabilities=?,limits_json=?,app_version=?,last_seen=? WHERE id=?')
@@ -198,7 +199,7 @@ export function createLive(db: DatabaseSync, clock: Clock) {
     catch(error) { return rejectUpgrade(socket,error instanceof HttpError ? error.status : 503); }
     const connection = {
       id:device.id,deviceId:device.device_id,kind,sessionId:randomUUID(),welcomed:false,received:0,sent:0,
-      lastSeen:Date.now(),updated:0,heartbeat:0,maxBytes:wsMessageBytes,snapshots:false,
+      lastSeen:Date.now(),updated:0,heartbeat:0,maxBytes:wsMessageBytes,snapshots:false,layoutModes:false,
     } as Connection;
     connection.transport = createTransport(socket,(text,bytes) => {
       try { processMessage(connection,text,bytes); }
