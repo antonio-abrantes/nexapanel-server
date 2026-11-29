@@ -6,14 +6,18 @@ import { openDatabase } from './database.ts';
 import { createClock } from './clock.ts';
 import { allowedConnection, addressKey, createHttp, rateLimit } from './http.ts';
 import { createLive } from './live.ts';
+import { createDestinationPolicy } from './http-destination.ts';
+import { createSources } from './sources.ts';
 
 async function run() {
   const config = readConfig();
-  const { db } = openDatabase(config.dataDir,config.setupToken);
+  const policy = createDestinationPolicy(config.sourcePrivateCidrs);
+  const { db,key } = openDatabase(config.dataDir,config.setupToken);
   const clock = createClock(db);
-  const live = createLive(db,clock);
+  const sources = createSources(db,key,policy);
+  const live = createLive(db,clock,sources);
   const limit = rateLimit();
-  const handler = createHttp(config,db,live,limit,clock);
+  const handler = createHttp(config,db,live,limit,clock,sources);
   const options = {requestTimeout:15000,headersTimeout:10000,keepAliveTimeout:3000,maxHeaderSize:8192};
   const server = config.tls
     ? createHttpsServer({...options,...config.tls,minVersion:'TLSv1.2'},handler)
@@ -37,6 +41,7 @@ async function run() {
       console.log('NexaPanel encerrado.');
     });
     clock.close();
+    sources.close();
     live.close();
     server.closeIdleConnections();
     const hardStop = setTimeout(() => server.closeAllConnections(),5000);
@@ -59,6 +64,7 @@ async function run() {
   process.once('SIGINT',shutdown);
   process.once('SIGTERM',shutdown);
   clock.start(live.publishClock);
+  sources.start();
   console.log('NexaPanel em '+(config.tls ? 'https://' : 'http://')+
     (config.host.includes(':') ? '['+config.host+']' : config.host)+':'+config.port);
   if (!hasAdministrator(db)) console.log('Abra a página inicial para criar o primeiro administrador com seu token de setup.');

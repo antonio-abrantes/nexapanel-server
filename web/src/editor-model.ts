@@ -157,6 +157,7 @@ const issueLabels: Record<string, string> = {
   'progress.variant': 'Um dos painéis selecionados não suporta medidores em arco.',
   'core_strip.range': 'A faixa de processadores lógicos ultrapassa o limite.',
   'widget.kind': 'Um dos painéis selecionados não suporta um dos widgets.',
+  panelMetricBindings: 'Há mais de 24 vínculos distintos de métricas no painel.',
   text: 'Remova caracteres inválidos dos textos e títulos.',
 };
 

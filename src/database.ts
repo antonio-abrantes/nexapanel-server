@@ -37,6 +37,10 @@ const migrations = [
     version: 4,
     sql: "CREATE TABLE deleted_revisions (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, revision INTEGER NOT NULL, page_ids TEXT NOT NULL, PRIMARY KEY(profile_id, revision));",
   },
+  {
+    version: 5,
+    sql: "CREATE TABLE sources (id TEXT PRIMARY KEY, config TEXT NOT NULL, credentials BLOB NOT NULL, version INTEGER NOT NULL);",
+  },
 ];
 
 export function transaction<T>(db: DatabaseSync, work: () => T): T {

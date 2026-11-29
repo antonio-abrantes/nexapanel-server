@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { catalog } from '../../contracts/v1/layout.mjs';
-import type { Binding, Device, Page, Rect, Widget, WidgetStyle } from './api';
+import { sourceMetricKey, type Binding, type Device, type HttpSource, type Page, type Rect, type Widget, type WidgetStyle } from './api';
 import { contentEnd, fitRect, icons, metrics, viewport, widgetLabels } from './editor-model';
+import { sourceQuality } from './sources';
 
 const encoder = new TextEncoder();
 export function TextField({ label, value, onChange, limit = 96, multiline = false }: {
@@ -55,10 +56,10 @@ export function canBind(item: Widget) {
     item.kind === 'media' || item.kind === 'status';
 }
 
-function BindingFields({ item, computers, onChange }: {
-  item: Widget; computers: Device[]; onChange: (value?: Binding) => void;
+function BindingFields({ item, computers, sources, onChange }: {
+  item: Widget; computers: Device[]; sources: HttpSource[]; onChange: (value?: Binding) => void;
 }) {
-  const compatible = metrics.filter(metric => {
+  const compatible = (metric: {key: string; type: string}) => {
     switch (item.kind) {
       case 'progress': return metric.type === 'number';
       case 'core_strip': return metric.type === 'logical_load';
@@ -66,13 +67,21 @@ function BindingFields({ item, computers, onChange }: {
       case 'status': return metric.type === 'text' || metric.type === 'boolean';
       default: return metric.type !== 'logical_load';
     }
-  });
+  };
   const [source, setSource] = useState(item.binding?.sourceId ?? '');
   const [measurement, setMeasurement] = useState(item.binding?.metric ?? '');
   const sourceId = item.binding?.sourceId ?? source;
   const metricId = item.binding?.metric ?? measurement;
-  const metric = compatible.find(candidate => candidate.key === metricId);
   const computer = computers.find(entry => entry.id === sourceId);
+  const http = sources.find(entry => entry.id === sourceId);
+  function options(id: string) {
+    const config = sources.find(entry => entry.id === id);
+    return config ? config.fields.map(field => ({...field,key:sourceMetricKey(field)})).filter(compatible) :
+      id ? metrics.filter(compatible) : [];
+  }
+  const available = options(sourceId);
+  const metric = available.find(candidate => candidate.key === metricId);
+  const reading = http?.reading?.values.find(entry => entry.key === metricId);
   const active = computers.filter(entry => entry.state !== 'revoked');
   function choose(nextSource: string, nextMetric: string) {
     setSource(nextSource);
@@ -80,32 +89,42 @@ function BindingFields({ item, computers, onChange }: {
     onChange(nextSource && nextMetric ? { sourceId: nextSource, metric: nextMetric } : undefined);
   }
   return <div className="editor-fields">
-    <label>Computador
-      <select value={sourceId} onChange={event => choose(event.target.value, metricId)}>
+    <label>Fonte de dados
+      <select value={sourceId} onChange={event => {
+        const next = event.target.value;
+        const choices = options(next);
+        choose(next,choices.some(value => value.key === metricId) ? metricId : choices.length === 1 ? choices[0].key : '');
+      }}>
         <option value="">Sem fonte</option>
-        {sourceId && !active.some(entry => entry.id === sourceId) && <option value={sourceId}>Fonte cadastrada no widget</option>}
-        {active.map(entry => <option key={entry.id} value={entry.id}>{entry.name}{entry.state === 'offline' ? ' · Offline' : ''}</option>)}
+        {sourceId && !active.some(entry => entry.id === sourceId) && !http && <option value={sourceId}>Fonte cadastrada no widget</option>}
+        {item.kind !== 'core_strip' && item.kind !== 'media' && sources.length > 0 && <optgroup label="Fontes HTTP">
+          {sources.map(entry => <option key={entry.id} value={entry.id}>{entry.name}{entry.enabled ? '' : ' · Pausada'}</option>)}
+        </optgroup>}
+        {active.length > 0 && <optgroup label="Computadores">
+          {active.map(entry => <option key={entry.id} value={entry.id}>{entry.name}{entry.state === 'offline' ? ' · Offline' : ''}</option>)}
+        </optgroup>}
       </select>
     </label>
     <label>Métrica
       <select value={metricId} onChange={event => choose(sourceId, event.target.value)}>
         <option value="">Selecione uma métrica</option>
         {metricId && !metric && <option value={metricId}>{metricId}</option>}
-        {compatible.map(entry => <option value={entry.key} key={entry.key}>{entry.label}</option>)}
+        {available.map(entry => <option value={entry.key} key={entry.key}>{entry.label}{entry.type === 'number' ? ' · ' + entry.unit : ''}</option>)}
       </select>
     </label>
-    {active.length === 0 && <small>Nenhum computador pareado. Os dados ficam indisponíveis.</small>}
+    {!sourceId && active.length === 0 && sources.length === 0 && <small>Cadastre uma <a href="#fontes">fonte HTTP</a> ou pareie um computador.</small>}
+    {http && metric && <small>{http.enabled ? sourceQuality[reading?.quality ?? 'unavailable'].label : 'Coleta pausada'}</small>}
     {item.binding && computer && 'capability' in (metric ?? {}) &&
       !computer.capabilities[(metric as { capability: string }).capability] && <small>O computador ainda não anunciou esta capacidade.</small>}
-    {item.binding && metric && 'hardwareId' in metric && <TextField label={metric.scope === 'gpu_adapter' || metric.scope === 'gpu_board' ? 'ID da GPU' : 'ID do hardware'}
+    {item.binding && metric && 'hardwareId' in metric && <TextField label={'scope' in metric && (metric.scope === 'gpu_adapter' || metric.scope === 'gpu_board') ? 'ID da GPU' : 'ID do hardware'}
       limit={64} value={item.binding.hardwareId ?? ''} onChange={value => onChange({ ...item.binding!, hardwareId: value || undefined })} />}
     {item.binding && metric && 'sensorId' in metric && <TextField label="ID do sensor" limit={64}
       value={item.binding.sensorId ?? ''} onChange={value => onChange({ ...item.binding!, sensorId: value || undefined })} />}
   </div>;
 }
 
-export function WidgetInspector({ item, pages, computers, arc, onChange }: {
-  item: Widget; pages: Page[]; computers: Device[]; arc: boolean; onChange: (next: Widget) => void;
+export function WidgetInspector({ item, pages, computers, sources, arc, onChange }: {
+  item: Widget; pages: Page[]; computers: Device[]; sources: HttpSource[]; arc: boolean; onChange: (next: Widget) => void;
 }) {
   const { rect, style } = item;
   function move(key: keyof Rect, value: number) {
@@ -184,7 +203,7 @@ export function WidgetInspector({ item, pages, computers, arc, onChange }: {
     <h4>{widgetLabels[item.kind]}</h4>
     {properties()}
     {canBind(item) && <details><summary>Fonte de dados</summary>
-      <BindingFields item={item} computers={computers} onChange={binding => onChange({ ...item, binding })} />
+      <BindingFields item={item} computers={computers} sources={sources} onChange={binding => onChange({ ...item, binding })} />
     </details>}
     <details open><summary>Posição e tamanho</summary>
       <div className="two-columns">

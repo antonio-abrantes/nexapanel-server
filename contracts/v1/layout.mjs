@@ -51,6 +51,7 @@ function snapshotLimits(advertised) {
 
 function assertLayout(snapshot, budget, capabilities) {
   const hasPage = new Set(snapshot.pages.map(page => page.id));
+  const bindings = new Set();
   check(hasPage.size === snapshot.pages.length, 'invalid_snapshot', 'pages.id');
   if (snapshot.navigation.homePageId !== undefined) {
     check(hasPage.has(snapshot.navigation.homePageId), 'invalid_snapshot', 'navigation.homePageId');
@@ -84,10 +85,15 @@ function assertLayout(snapshot, budget, capabilities) {
       if (widget.kind === 'core_strip') {
         check(widget.props.offset + widget.props.count <= budget.logicalProcessors, 'invalid_snapshot', 'core_strip.range');
       }
+      if (widget.binding && widget.binding.sourceId !== 'clock') {
+        const {sourceId,metric,hardwareId,sensorId} = widget.binding;
+        bindings.add(JSON.stringify([sourceId,metric,hardwareId,sensorId]));
+      }
     }
     widgetCount += page.widgets.length;
   }
   check(widgetCount <= budget.totalWidgets, 'capacity_exceeded', 'widgetsTotal');
+  check(bindings.size <= limits.panelMetricBindings, 'capacity_exceeded', 'panelMetricBindings');
 }
 
 export function snapshotBytes(snapshot, advertised = {}, capabilities = {}) {

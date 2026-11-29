@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ApiError, type AdminApi, type Device, type Draft, type DraftRecord, type Page, type SnapshotRef, type WidgetKind } from './api';
+import { ApiError, type AdminApi, type Device, type Draft, type DraftRecord, type HttpSource, type Page, type SnapshotRef, type WidgetKind } from './api';
 import { limits, makePage, makeWidget, models, moveItem, navigationLabels, newId, snapshotProblem,
   supportsWidget, targetLimit, widgetCaption, widgetLabels, type Model } from './editor-model';
 import { PanelPreview } from './panel-preview';
@@ -50,9 +50,9 @@ function duplicatePage(page: Page): Page {
   } as Page['widgets'][number])) };
 }
 
-export function DraftEditor({ path, profileId, record, api, reload, targets, computers, onPublished, onDirty }: {
+export function DraftEditor({ path, profileId, record, api, reload, targets, computers, sources, onPublished, onDirty }: {
   path: string; profileId: string; record: DraftRecord; api: AdminApi; reload: () => void;
-  targets: Device[]; computers: Device[]; onPublished: (revision: number) => void; onDirty: (dirty: boolean) => void;
+  targets: Device[]; computers: Device[]; sources: HttpSource[]; onPublished: (revision: number) => void; onDirty: (dirty: boolean) => void;
 }) {
   const [edit, setEdit] = useState<DraftRecord>();
   const [saved, setSaved] = useState<DraftRecord>();
@@ -217,7 +217,7 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
           </div>
           <div className="editor-side-properties editor-fields">
             {item ? <>
-              <WidgetInspector key={item.id} {...{ item, computers, arc }} pages={draft.pages}
+              <WidgetInspector key={item.id} {...{ item, computers, sources, arc }} pages={draft.pages}
                 onChange={next => updatePage(previous => ({ ...previous,
                   widgets: previous.widgets.map(widget => widget.id === next.id ? next : widget),
                 }))} />

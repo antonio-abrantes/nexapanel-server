@@ -46,6 +46,19 @@ export type Published = Draft & {
   layoutMode?: 'append' | 'replace' | 'factory';
 };
 export type DraftRecord = { editVersion: number; draft: Draft };
+export type SourceType = 'number' | 'text' | 'boolean';
+export type SourceUnit = '%' | 'B' | '°C' | 'W' | 'text' | 'bool';
+export type SourceField = { key: string; label: string; path: string; type: SourceType; unit: SourceUnit; scale?: number };
+export type SourceReading = { checkedAt: string; error: string | null; values: {
+  key: string; unit: SourceUnit; quality: 'fresh' | 'stale' | 'unavailable'; value: string | number | boolean | null; reason?: string;
+}[] };
+export type SourceSettings = {
+  name: string; enabled: boolean; intervalMs: number; ttlMs: number; timeoutMs: number; fields: SourceField[];
+};
+export type HttpSource = SourceSettings & {
+  id: string; version: number; endpoint: string; hasHeaders: boolean; reading: SourceReading | null;
+};
+export const sourceMetricKey = (field: SourceField) => 'http.' + field.key;
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly requestId?: string,

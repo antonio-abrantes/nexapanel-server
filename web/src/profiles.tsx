@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { entityPath, listPath, type AdminApi, type AssignmentMode, type Device, type DraftRecord, type List, type Profile, type Published, type SnapshotRef } from './api';
+import { entityPath, listPath, type AdminApi, type AssignmentMode, type Device, type DraftRecord, type HttpSource, type List, type Profile, type Published, type SnapshotRef } from './api';
 import { ActionFeedback, Empty, ErrorNotice, Loading, Pager, useAction, useResource } from './shared';
 
 import { DraftEditor } from './draft-editor';
@@ -111,6 +111,7 @@ function ProfileDetails({ id, api, refresh, reload, onClose, onDelete, onDirty }
   const draft = useResource<DraftRecord>(api, path + '/draft', refresh);
   const panels = useResource(api, '/panels', refresh, loadDevices);
   const computers = useResource(api, '/computers', refresh, loadDevices);
+  const sources = useResource<{items:HttpSource[]}>(api,'/sources',refresh);
   const [revision, setRevision] = useState<number>();
   const [targetIds, setTargetIds] = useState<string[]>([]);
   const eligible = (panels.value ?? []).filter(panel => panel.state !== 'revoked');
@@ -140,7 +141,7 @@ function ProfileDetails({ id, api, refresh, reload, onClose, onDelete, onDirty }
         }}>Excluir perfil</button>
       </div>
       <ErrorNotice error={draft.error} />
-      <ErrorNotice error={panels.error ?? computers.error} />
+      <ErrorNotice error={panels.error ?? computers.error ?? sources.error} />
       {eligible.length > 0 && <details className="editor-targets">
         <summary>Painéis de referência{targets.length > 0 ? ' · ' + targets.length : ''}</summary>
         <p className="muted">O editor usa a capacidade comum dos painéis selecionados.</p>
@@ -153,7 +154,7 @@ function ProfileDetails({ id, api, refresh, reload, onClose, onDelete, onDirty }
       </details>}
       {draft.pending && !draft.value && <Loading>Carregando rascunho.</Loading>}
       {draft.value && <DraftEditor {...{ path, api, reload, targets, onDirty }} profileId={id} record={draft.value}
-        computers={computers.value ?? []} onPublished={setRevision} />}
+        computers={computers.value ?? []} sources={sources.value?.items ?? []} onPublished={setRevision} />}
       <RevisionList {...{ path, api, refresh, reload }} panels={eligible} selected={revision} setSelected={setRevision} />
     </>}
   </section>;

@@ -27,7 +27,8 @@ export function readConfig(env = process.env) {
   if (setupToken && (setupToken.length < 32 || setupToken.length > 256)) {
     throw new Error('NEXAPANEL_SETUP_TOKEN precisa ter entre 32 e 256 caracteres.');
   }
-  return { host, port, tls, allowHttpLan, setupToken, dataDir: resolve(env.NEXAPANEL_DATA_DIR ?? resolve(projectDir, '.data')) };
+  return { host, port, tls, allowHttpLan, setupToken, sourcePrivateCidrs: env.NEXAPANEL_SOURCE_PRIVATE_CIDRS ?? '',
+    dataDir: resolve(env.NEXAPANEL_DATA_DIR ?? resolve(projectDir, '.data')) };
 }
 
 export type Config = ReturnType<typeof readConfig>;

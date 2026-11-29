@@ -7,7 +7,9 @@ import { authenticate, bearer, type Session } from './auth.ts';
 import type { Clock, ClockMetrics } from './clock.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import { requireDevice, snapshotRef, type Kind } from './devices.ts';
-import { confirmApplied, isPanelLayout, recordRejection, type SnapshotRef } from './profiles.ts';
+import { confirmApplied, isPanelLayout, readRevision, recordRejection, type SnapshotRef } from './profiles.ts';
+import { createAgentMetrics, metricSubscriptions, type LogicalBatch, type Metric, type Subscription } from './metrics.ts';
+import type { Sources } from './sources.ts';
 import { createTransport, handshakeKey } from './ws-transport.ts';
 
 type Envelope = {
@@ -18,6 +20,9 @@ type Connection = {
   id: string; deviceId: string; kind: Kind; sessionId: string; welcomed: boolean;
   received: number; sent: number; lastSeen: number; updated: number; heartbeat: number;
   maxBytes: number; snapshots: boolean; layoutModes: boolean; transport: ReturnType<typeof createTransport>;
+  logicalLimit: number;
+  subscriptions: Map<string,Subscription[]>;
+  sentMetrics: Map<string,{signature: string; metric: Metric}>;
 };
 
 const { heartBeatIntervalMs, offlineTimeoutMs, wsMessageBytes } = catalog.limits;
@@ -30,10 +35,11 @@ function rejectUpgrade(socket: Duplex, status: number) {
   socket.end('HTTP/1.1 '+status+' '+(names[status] ?? 'Service Unavailable')+'\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 }
 
-export function createLive(db: DatabaseSync, clock: Clock) {
+export function createLive(db: DatabaseSync, clock: Clock, sources: Sources) {
   const connected = new Map<string, Connection>();
   const sockets = new Set<Connection>();
   const streams = new Map<ServerResponse, { request: IncomingMessage; session: Session }>();
+  const agentMetrics = createAgentMetrics();
 
   function closeEventStream(response: ServerResponse) {
     streams.delete(response);
@@ -65,9 +71,9 @@ export function createLive(db: DatabaseSync, clock: Clock) {
     const text = JSON.stringify(envelope);
     if (Buffer.byteLength(text) > connection.maxBytes) {
       connection.transport.finish(1009);
-      return;
+      return false;
     }
-    connection.transport.sendText(text);
+    return connection.transport.sendText(text);
   }
 
   function announce(id: string, reference?: SnapshotRef) {
@@ -91,10 +97,75 @@ export function createLive(db: DatabaseSync, clock: Clock) {
     for (const connection of connected.values()) sendClock(connection,metrics);
   }
 
+  function subscribe(connection: Connection, reference = snapshotRef(db,connection.id,'applied')) {
+    connection.subscriptions = reference
+      ? metricSubscriptions(readRevision(db,String(reference.profileId),Number(reference.revision))) : new Map();
+    connection.sentMetrics.clear();
+  }
+
+  function fitMetric(sourceId: string, metric: Metric, limit: number): Metric[] {
+    const fits = (value: Metric) => Buffer.byteLength(JSON.stringify({sourceId,values:[value]})) <= limit;
+    if (fits(metric)) return [metric];
+    if (metric.type !== 'logical_load' || !metric.value) return [];
+    const batch = metric.value as LogicalBatch;
+    const middle = Math.floor(batch.items.length / 2);
+    if (!middle) return [];
+    return [
+      ...fitMetric(sourceId,{...metric,value:{...batch,items:batch.items.slice(0,middle)}},limit),
+      ...fitMetric(sourceId,{...metric,value:{...batch,offset:batch.offset+middle,items:batch.items.slice(middle)}},limit),
+    ];
+  }
+
+  function publishMetrics(connection: Connection, now: number) {
+    const limit = Math.min(catalog.limits.metricsMessageBytes,connection.maxBytes) - 256;
+    for (const [sourceId,bindings] of connection.subscriptions) {
+      let values: Metric[] = [];
+      let pending: [string,{signature: string; metric: Metric}][] = [];
+      function flush() {
+        if (values.length === 0) return;
+        if (send(connection,'metrics.update',{sourceId,values})) {
+          for (const [key,value] of pending) connection.sentMetrics.set(key,value);
+        }
+        values = [];
+        pending = [];
+      }
+      for (const binding of bindings) {
+        const id = JSON.stringify([sourceId,binding.metric,binding.hardwareId,binding.sensorId,binding.offset,binding.count]);
+        const previous = connection.sentMetrics.get(id)?.metric;
+        const [reading] = binding.metric.startsWith('http.')
+          ? sources.read(sourceId,binding,now) : agentMetrics.read(sourceId,binding,now);
+        const metric = reading ?? (previous && {
+          ...previous,value:null,quality:'unavailable' as const,reason:'unavailable',ttlMs:1000,
+          receivedAt:new Date(now).toISOString(),
+        });
+        if (!metric) continue;
+        // Clear the origin previously sent for this binding before advertising a different origin.
+        const replaced = previous && (previous.origin.hardwareId !== metric.origin.hardwareId ||
+          previous.origin.sensorId !== metric.origin.sensorId);
+        if (replaced) {
+          const obsolete = {...previous,value:null,quality:'unavailable' as const,reason:'unavailable',ttlMs:1000};
+          send(connection,'metrics.update',{sourceId,values:[obsolete]});
+        }
+        const signature = JSON.stringify({...metric,ttlMs:undefined,
+          receivedAt:metric.quality === 'fresh' ? metric.receivedAt : undefined});
+        if (signature === connection.sentMetrics.get(id)?.signature) continue;
+        const parts = fitMetric(sourceId,metric,limit);
+        for (const part of parts) {
+          if (values.length >= catalog.limits.metricValues ||
+              Buffer.byteLength(JSON.stringify({sourceId,values:[...values,part]})) > limit) flush();
+          values.push(part);
+        }
+        if (parts.length) pending.push([id,{signature,metric}]);
+      }
+      flush();
+    }
+  }
+
   function remove(connection: Connection) {
     sockets.delete(connection);
     if (connected.get(connection.id) === connection) {
       connected.delete(connection.id);
+      if (connection.kind === 'agent') agentMetrics.disconnect(connection.id);
       notify('device.changed',{ id:connection.id,state:'offline' });
     }
   }
@@ -133,6 +204,7 @@ export function createLive(db: DatabaseSync, clock: Clock) {
       const { payload } = message;
       const previous = connected.get(connection.id);
       connection.maxBytes = Math.min(wsMessageBytes,payload.limits.maxMessageBytes);
+      connection.logicalLimit = payload.limits.maxLogicalProcessors ?? catalog.limits.logicalProcessors;
       connection.snapshots = connection.kind === 'panel' && payload.capabilities.snapshots === true;
       connection.layoutModes = connection.snapshots && payload.capabilities.layoutModes === true;
       connection.received = message.sequence;
@@ -141,6 +213,8 @@ export function createLive(db: DatabaseSync, clock: Clock) {
         .run(JSON.stringify(payload.capabilities),JSON.stringify(payload.limits),payload.appVersion,now,connection.id);
       connection.welcomed = true;
       connected.set(connection.id,connection);
+      if (connection.kind === 'agent') agentMetrics.connect(connection.id);
+      if (connection.snapshots) subscribe(connection);
       if (previous) previous.transport.finish(1000);
       send(connection,'welcome',{ heartbeatIntervalMs:heartBeatIntervalMs,offlineTimeoutMs,maxMessageBytes:connection.maxBytes });
       notify('device.changed',{ id:connection.id,state:'online' });
@@ -154,6 +228,7 @@ export function createLive(db: DatabaseSync, clock: Clock) {
       connection.transport.finish(1008);
       return;
     }
+    if (connected.get(connection.id) !== connection) return;
     connection.received = message.sequence;
     connection.lastSeen = now;
     if (now - connection.updated >= 15000) {
@@ -169,8 +244,14 @@ export function createLive(db: DatabaseSync, clock: Clock) {
         break;
       case 'snapshot.applied':
         if (connection.snapshots && confirmApplied(db,connection.id,message.payload)) {
+          subscribe(connection,message.payload);
           notify('device.changed',{ id:connection.id });
         } else send(connection,'error',{ code:'stale_revision' });
+        break;
+      case 'metrics.update':
+        if (connection.kind !== 'agent') { send(connection,'error',{ code:'forbidden' }); break; }
+        try { agentMetrics.ingest(connection.id,message.payload,connection.logicalLimit,now); }
+        catch { send(connection,'error',{ code:'invalid_input' }); }
         break;
       case 'snapshot.rejected':
         if (connection.snapshots && recordRejection(db,connection.id,message.payload)) {
@@ -201,6 +282,7 @@ export function createLive(db: DatabaseSync, clock: Clock) {
     const connection = {
       id:device.id,deviceId:device.device_id,kind,sessionId:randomUUID(),welcomed:false,received:0,sent:0,
       lastSeen:Date.now(),updated:0,heartbeat:0,maxBytes:wsMessageBytes,snapshots:false,layoutModes:false,
+      logicalLimit:catalog.limits.logicalProcessors,subscriptions:new Map(),sentMetrics:new Map(),
     } as Connection;
     connection.transport = createTransport(socket,(text,bytes) => {
       try { processMessage(connection,text,bytes); }
@@ -228,6 +310,9 @@ export function createLive(db: DatabaseSync, clock: Clock) {
         connection.heartbeat = now;
         send(connection,'heartbeat',{});
       }
+    }
+    for (const connection of connected.values()) {
+      if (connection.snapshots && now - connection.lastSeen < offlineTimeoutMs) publishMetrics(connection,now);
     }
     for (const [response,state] of streams) {
       if (now >= state.session.expires_at) closeEventStream(response);

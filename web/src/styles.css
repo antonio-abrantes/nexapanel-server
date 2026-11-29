@@ -95,6 +95,22 @@ tbody tr { border-top: 1px solid var(--border); }
 .rows li { padding: .45rem 1rem; }
 .rows li + li { border-top: 1px solid var(--border); }
 .panel-pages strong { min-width: 0; overflow-wrap: anywhere; }
+.source-timing { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .8rem; }
+.source-options { margin-top: .8rem; }
+.source-field { gap: .8rem; }
+.source-field > button { justify-self: start; }
+.source-field-issue { color: #f3d4a0; }
+.json-preview { max-height: 26rem; overflow: auto; padding: .75rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--inset); }
+.json-preview summary { max-width: 100%; overflow-wrap: anywhere; }
+.json-children { margin-inline-start: .55rem; padding-inline-start: .65rem; border-inline-start: 1px solid var(--border); }
+.json-leaf { display: flex; align-items: baseline; gap: .65rem; flex-wrap: wrap; padding-block: .15rem; }
+.json-leaf code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.json-leaf button, .json-pages button { min-height: 1.9rem; padding: .18rem .5rem; font-size: .82rem; }
+.json-pages { padding-block: .45rem; }
+.json-key { color: var(--accent); }
+.json-number, .json-boolean, .json-null { color: #f3d4a0; }
+.json-string { color: #b4d6ff; }
+@media (max-width: 580px) { .source-timing { grid-template-columns: minmax(0,1fr); } }
 .panel-pages-pending > :not(summary) { margin-top: .65rem; }
 .link-button {
   border-color: transparent; background: transparent; padding-inline: .45rem; white-space: normal;

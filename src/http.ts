@@ -12,6 +12,7 @@ import {
   getPairingStatus, listPairings, requireDevice, revokeDevice, snapshotRef, type Kind,
 } from './devices.ts';
 import type { Live } from './live.ts';
+import type { Sources } from './sources.ts';
 import {
   assignRevision, createProfile, deleteProfile, deleteRevision, listProfiles, listRevisions,
   publishProfile, readAssignedSnapshot, readDraft, readProfile, readRevision, removePanelPage, renameProfile, replaceDraft, restoreFactoryLayout,
@@ -135,7 +136,7 @@ function matchEtag(header: string | undefined, current: string) {
   });
 }
 
-export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: ReturnType<typeof rateLimit>, clock: Clock) {
+export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: ReturnType<typeof rateLimit>, clock: Clock, sources: Sources) {
   const routes: Route[] = [];
 
   function route(method: string, pattern: string, access: string, handler: Route['handler']) {
@@ -190,6 +191,34 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
   route('PUT','/api/v1/settings/clock','write',async ({request,response}) => {
     const settings = clock.save(await readJson(request,1024));
     respond(response,200,{settings});
+  });
+
+  route('GET','/api/v1/sources','admin',({response}) => respond(response,200,{items:sources.list()}));
+  route('GET','/api/v1/sources/:id','admin',({response,params}) => respond(response,200,sources.details(params.id)));
+  route('POST','/api/v1/sources','write',async context => {
+    const source = sources.save(await input(context,'SourceConfig',16384));
+    respond(context.response,201,source);
+  });
+  route('PUT','/api/v1/sources/:id','write',async context => {
+    const version = context.request.headers['if-match'];
+    if (!version || !/^"[1-9][0-9]{0,9}"$/.test(version)) {
+      throw new HttpError(400,'invalid_input','Informe a versão da fonte em If-Match.');
+    }
+    const source = sources.save(await input(context,'SourceConfig',16384),context.params.id,Number(version.slice(1,-1)));
+    respond(context.response,200,source);
+  });
+  route('DELETE','/api/v1/sources/:id','write',({response,params}) => {
+    sources.remove(params.id);
+    respond(response,204);
+  });
+  route('POST','/api/v1/sources/:id/check','write',async context => {
+    if (!allow('source-check:'+context.session!.id,12) || !allow('source-check:global',60)) rejectRate();
+    await input(context,'Empty',256);
+    respond(context.response,200,await sources.preview(context.params.id));
+  });
+  route('POST','/api/v1/sources/test','write',async context => {
+    if (!allow('source-check:'+context.session!.id,12) || !allow('source-check:global',60)) rejectRate();
+    respond(context.response,200,await sources.inspect(await input(context,'SourceRequestTest',16384)));
   });
 
   route('POST','/api/v1/pairings','pair-create',async context => {
