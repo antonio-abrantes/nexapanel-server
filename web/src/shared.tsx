@@ -3,19 +3,21 @@ import { ApiError, pageSize, type AdminApi, type List } from './api';
 
 type Resource<T> = { value?: T; error?: unknown; pending: boolean };
 
-export function useResource<T>(api: AdminApi, path: string | null, refresh: number): Resource<T> {
+export function useResource<T>(api: AdminApi, path: string | null, refresh: number,
+                               load?: (api: AdminApi, path: string, signal: AbortSignal) => Promise<T>): Resource<T> {
   const [state, setState] = useState<Resource<T> & { path: string }>();
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
     setState(previous => ({ path, value: previous?.path === path ? previous.value : undefined, pending: true }));
-    api.get<T>(path, controller.signal).then(value => {
+    const request = load ? load(api, path, controller.signal) : api.get<T>(path, controller.signal);
+    request.then(value => {
       if (!controller.signal.aborted) setState({ path, value, pending: false });
     }).catch(error => {
       if (!controller.signal.aborted) setState(previous => ({ path, value: previous?.value, error, pending: false }));
     });
     return () => controller.abort();
-  }, [api, path, refresh]);
+  }, [api, path, refresh, load]);
   return state?.path === path ? state : { pending: Boolean(path) };
 }
 
@@ -54,13 +56,13 @@ export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const [message, setMessage] = useState('');
-  async function perform(action: () => Promise<void>, success?: string) {
+  async function perform(action: () => Promise<void | string>, success?: string) {
     setBusy(true);
     setError(undefined);
     setMessage('');
     try {
-      await action();
-      if (success) setMessage(success);
+      const feedback = await action();
+      setMessage(success || feedback || '');
     } catch (failure) {
       setError(failure);
     } finally {

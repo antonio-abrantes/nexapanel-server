@@ -2327,11 +2327,11 @@
         },
         "responses": {
           "200": {
-            "description": "Atribuição confirmada",
+            "description": "Revisão desejada registrada",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "./nexapanel.schema.json#/$defs/SnapshotRef"
+                  "$ref": "#/components/schemas/AssignmentResult"
                 }
               }
             }
@@ -3146,6 +3146,100 @@
             }
           }
         }
+      },
+      "delete": {
+        "summary": "Excluir uma revisão publicada do histórico",
+        "description": "Revisões desejadas ou aplicadas diretamente são protegidas. As telas copiadas para um layout composto são preservadas.",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "x-nexapanel-phase": "NP08",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Revision"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revisão excluída"
+          },
+          "400": {
+            "description": "Entrada inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revisão em uso pelo painel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/panels/{id}/factory-layout": {
@@ -3220,6 +3314,129 @@
           },
           "409": {
             "description": "Conflito ou solicitação já consumida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/panels/{id}/pages/{pageId}": {
+      "delete": {
+        "summary": "Remover uma tela personalizada do painel",
+        "description": "Remove a tela da configuração desejada do painel. A remoção da última tela personalizada restaura o menu de fábrica.",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "x-nexapanel-phase": "NP08",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          {
+            "name": "pageId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "SHA-256 entre aspas da configuração desejada atual.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[a-f0-9]{64}\"$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nova configuração desejada registrada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/SnapshotRef"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito ou solicitação já consumida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "A configuração do painel mudou",
             "content": {
               "application/json": {
                 "schema": {
@@ -3486,6 +3703,19 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "limits": {
+            "$ref": "./nexapanel.schema.json#/$defs/Limits"
+          },
+          "rejected": {
+            "oneOf": [
+              {
+                "$ref": "./nexapanel.schema.json#/$defs/SnapshotRejected"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3629,15 +3859,41 @@
           "mode": {
             "enum": [
               "append",
-              "replace"
+              "replace",
+              "update"
             ],
-            "description": "Append mantém as páginas configuradas do painel e integra as páginas da revisão. Replace aplica o conjunto da revisão."
+            "description": "Adicionar páginas, substituir todo o conjunto ou atualizar apenas as páginas deste perfil."
           }
         },
         "required": [
           "profileId",
           "revision",
           "mode"
+        ],
+        "additionalProperties": false
+      },
+      "AssignmentResult": {
+        "type": "object",
+        "properties": {
+          "profileId": {
+            "$ref": "./nexapanel.schema.json#/$defs/Id"
+          },
+          "revision": {
+            "$ref": "./nexapanel.schema.json#/$defs/Revision"
+          },
+          "snapshotHash": {
+            "$ref": "./nexapanel.schema.json#/$defs/SHA256"
+          },
+          "unchanged": {
+            "type": "boolean",
+            "description": "O mesmo snapshot já está confirmado como aplicado no painel."
+          }
+        },
+        "required": [
+          "profileId",
+          "revision",
+          "snapshotHash",
+          "unchanged"
         ],
         "additionalProperties": false
       }

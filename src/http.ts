@@ -9,12 +9,12 @@ import { loopback, type Config } from './config.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import {
   createPairing, decidePairing, deviceView, exchangePairing, findDevice,
-  getPairingStatus, listPairings, requireDevice, revokeDevice, type Kind,
+  getPairingStatus, listPairings, requireDevice, revokeDevice, snapshotRef, type Kind,
 } from './devices.ts';
 import type { Live } from './live.ts';
 import {
-  assignRevision, createProfile, deleteProfile, listProfiles, listRevisions,
-  publishProfile, readAssignedSnapshot, readDraft, readProfile, readRevision, renameProfile, replaceDraft, restoreFactoryLayout,
+  assignRevision, createProfile, deleteProfile, deleteRevision, listProfiles, listRevisions,
+  publishProfile, readAssignedSnapshot, readDraft, readProfile, readRevision, removePanelPage, renameProfile, replaceDraft, restoreFactoryLayout,
 } from './profiles.ts';
 
 type Context = {
@@ -292,6 +292,7 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
     const data = await input(context,'ProfileDraft',32768);
     const result = replaceDraft(db,context.params.id,context.request.headers['if-match'],data);
     context.response.setHeader('ETag','"'+result.editVersion+'"');
+    live.notify('profile.changed',{id:context.params.id});
     respond(context.response,200,result);
   });
   route('GET','/api/v1/profiles/:id/revisions','admin',({response,params,path}) => {
@@ -304,24 +305,40 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
     live.notify('profile.published',snapshot);
     respond(context.response,201,snapshot);
   });
-  route('GET','/api/v1/profiles/:id/revisions/:number','admin',({response,params}) => {
-    if (!/^[1-9][0-9]{0,9}$/.test(params.number)) throw new HttpError(400,'invalid_input','Número de revisão inválido.');
-    const revision = Number(params.number);
+  function revisionNumber(value: string) {
+    if (!/^[1-9][0-9]{0,9}$/.test(value)) throw new HttpError(400,'invalid_input','Número de revisão inválido.');
+    const revision = Number(value);
     assertContract('Revision',revision);
-    respond(response,200,readRevision(db,params.id,revision));
+    return revision;
+  }
+  route('GET','/api/v1/profiles/:id/revisions/:number','admin',({response,params}) => {
+    respond(response,200,readRevision(db,params.id,revisionNumber(params.number)));
+  });
+  route('DELETE','/api/v1/profiles/:id/revisions/:number','write',({response,params}) => {
+    deleteRevision(db,params.id,revisionNumber(params.number));
+    live.notify('profile.changed',{id:params.id});
+    respond(response,204);
   });
   route('PUT','/api/v1/panels/:id/assignment','write',async context => {
     const {profileId,revision,mode} = await input(context,'Assignment');
     const snapshot = assignRevision(db,context.params.id,profileId,revision,mode);
     live.announce(context.params.id,snapshot);
     live.notify('device.changed',{id:context.params.id});
-    respond(context.response,200,snapshot);
+    const unchanged = snapshotRef(db,context.params.id,'applied')?.snapshotHash === snapshot.snapshotHash;
+    respond(context.response,200,{...snapshot,unchanged});
   });
   route('POST','/api/v1/panels/:id/factory-layout','write',context => {
     const snapshot = restoreFactoryLayout(db,context.params.id);
     live.announce(context.params.id,snapshot);
     live.notify('device.changed',{id:context.params.id});
     respond(context.response,200,snapshot);
+  });
+  route('DELETE','/api/v1/panels/:id/pages/:pageId','write',({request,response,params}) => {
+    assertContract('Id',params.pageId);
+    const snapshot = removePanelPage(db,params.id,params.pageId,request.headers['if-match']);
+    live.announce(params.id,snapshot);
+    live.notify('device.changed',{id:params.id});
+    respond(response,200,snapshot);
   });
   route('GET','/api/v1/panels/:id/snapshot','device',({request,response,params}) => {
     const panel = requireDevice(db,bearer(request.headers.authorization),'panel');

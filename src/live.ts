@@ -7,7 +7,7 @@ import { authenticate, bearer, type Session } from './auth.ts';
 import type { Clock, ClockMetrics } from './clock.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import { requireDevice, snapshotRef, type Kind } from './devices.ts';
-import { confirmApplied, isPanelLayout, type SnapshotRef } from './profiles.ts';
+import { confirmApplied, isPanelLayout, recordRejection, type SnapshotRef } from './profiles.ts';
 import { createTransport, handshakeKey } from './ws-transport.ts';
 
 type Envelope = {
@@ -173,8 +173,9 @@ export function createLive(db: DatabaseSync, clock: Clock) {
         } else send(connection,'error',{ code:'stale_revision' });
         break;
       case 'snapshot.rejected':
-        if (connection.snapshots) notify('snapshot.rejected',{ id:connection.id,code:message.payload.code });
-        else send(connection,'error',{ code:'unavailable' });
+        if (connection.snapshots && recordRejection(db,connection.id,message.payload)) {
+          notify('snapshot.rejected',{ id:connection.id,code:message.payload.code });
+        } else send(connection,'error',{ code:'stale_revision' });
         break;
       case 'capabilities.update':
         if (connection.kind !== 'agent') { send(connection,'error',{ code:'forbidden' }); break; }

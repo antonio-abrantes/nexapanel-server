@@ -29,6 +29,14 @@ const migrations = [
     sql: "CREATE TABLE clock_settings (id INTEGER PRIMARY KEY CHECK(id = 1), label TEXT NOT NULL, " +
       "latitude REAL NOT NULL, longitude REAL NOT NULL, timezone TEXT NOT NULL);",
   },
+  {
+    version: 3,
+    sql: "CREATE TABLE snapshot_rejections (panel_id TEXT PRIMARY KEY REFERENCES devices(id), snapshot_hash TEXT NOT NULL, code TEXT NOT NULL);",
+  },
+  {
+    version: 4,
+    sql: "CREATE TABLE deleted_revisions (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, revision INTEGER NOT NULL, page_ids TEXT NOT NULL, PRIMARY KEY(profile_id, revision));",
+  },
 ];
 
 export function transaction<T>(db: DatabaseSync, work: () => T): T {

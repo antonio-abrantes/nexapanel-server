@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { entityPath, listPath, type AdminApi, type Device, type List, type Profile, type SnapshotRef } from './api';
+import { ApiError, entityPath, listPath, type AdminApi, type AssignmentMode, type Device, type List, type Page, type Profile, type Published, type SnapshotRef } from './api';
 import { ActionFeedback, Empty, ErrorNotice, formatDate, Loading, Pager, StateBadge, useAction, useResource } from './shared';
+import { applyRevision, AssignmentModeField, PanelLayoutStatus, assignmentCopy } from './panel-assignment';
 
 const deviceStates = {
   online: { label: 'Online', tone: 'good' },
@@ -25,17 +26,8 @@ function capabilityValue(value: unknown) {
   return '—';
 }
 
-function SnapshotSummary({ label, reference, name }: { label: string; reference: SnapshotRef | null; name?: string }) {
-  return <div className="inset">
-    <span className="muted">{label}</span>
-    <strong>{reference ? name ?? 'Perfil atribuído' : '—'}</strong>
-    {reference && <><span>Revisão {reference.revision}</span>
-      <small className="mono" title={reference.snapshotHash}>SHA-256 {reference.snapshotHash.slice(0, 12)}</small></>}
-  </div>;
-}
-
 function AssignRevision({ device, path, api, refresh, reload }: Props & { device: Device; path: string }) {
-  const [mode, setMode] = useState<'append' | 'replace'>('append');
+  const [mode, setMode] = useState<AssignmentMode>('append');
   const [selectedProfile, setSelectedProfile] = useState('');
   const [selectedRevision, setSelectedRevision] = useState('');
   const [profileOffset, setProfileOffset] = useState(0);
@@ -49,12 +41,9 @@ function AssignRevision({ device, path, api, refresh, reload }: Props & { device
   const canAdd = device.capabilities.layoutModes === true;
   return <form className="stack" onSubmit={event => {
     event.preventDefault();
-    if (!profile || !revision || (mode === 'append' && !canAdd)) return;
+    if (!profile || !revision || (mode !== 'replace' && !canAdd)) return;
     if (mode === 'replace' && !window.confirm('Exibir somente as páginas da revisão selecionada neste painel?')) return;
-    void action.perform(async () => {
-      await api.write('PUT', path + '/assignment', { profileId: profile.id, revision: revision.revision, mode });
-      reload();
-    }, 'Alteração solicitada. Acompanhe a confirmação em Revisão aplicada.');
+    void action.perform(() => applyRevision(api, path, profile.id, revision.revision, mode, setMode, reload));
   }}>
     <h3>Atribuir revisão</h3>
     <ActionFeedback action={action} />
@@ -80,27 +69,77 @@ function AssignRevision({ device, path, api, refresh, reload }: Props & { device
     </label>
     {revisions.value && <Pager data={revisions.value} onChange={offset => { setSelectedRevision(''); setRevisionOffset(offset); }} />}
     {profile && revisions.value?.total === 0 && <p className="muted">Publique uma revisão desse perfil para atribuí-la.</p>}
-    <label>Como aplicar
-      <select value={mode} disabled={action.busy} onChange={event => setMode(event.target.value === 'replace' ? 'replace' : 'append')}>
-        <option value="append">Adicionar às telas existentes</option>
-        <option value="replace">Substituir todas as telas</option>
-      </select>
-    </label>
-    <p className="muted">{mode === 'append'
-      ? canAdd ? 'Mantém as páginas da configuração atual e acrescenta as da revisão escolhida.'
-        : 'Atualize o firmware do painel para adicionar páginas.'
-      : 'O painel passa a exibir somente as páginas desta revisão.'}</p>
-    <button className="primary" disabled={action.busy || !profile || !revision || device.state === 'revoked' || (mode === 'append' && !canAdd)}>
-      {mode === 'append' ? 'Adicionar páginas' : 'Substituir telas'}
+    <AssignmentModeField {...{ mode, device }} onChange={setMode} disabled={action.busy} />
+    <button className="primary" disabled={action.busy || !profile || !revision || device.state === 'revoked' || (mode !== 'replace' && !canAdd)}>
+      {assignmentCopy[mode].button}
     </button>
   </form>;
 }
 
+function revisionPath(reference: SnapshotRef | null) {
+  return reference ? entityPath('/profiles', reference.profileId) + '/revisions/' + reference.revision : null;
+}
+
+function customPages(layout?: Published) {
+  return layout?.layoutMode === 'factory' ? [] : layout?.pages ?? [];
+}
+
+function PanelPageList({ pages, onRemove, busy }: { pages: Page[]; onRemove?: (page: Page) => void; busy: boolean }) {
+  return <ul className="rows panel panel-pages">
+    {pages.map(page => <li key={page.id} className="actions space-between">
+      <strong>{page.title}</strong>
+      {onRemove && <button type="button" className="danger" aria-label={'Remover ' + page.title + ' do painel'}
+        disabled={busy} onClick={() => onRemove(page)}>Remover do painel</button>}
+    </li>)}
+  </ul>;
+}
+
+function PanelPages({ device, path, api, reload }: Pick<Props, 'api' | 'reload'> & { device: Device; path: string }) {
+  const { applied, desired } = device;
+  const pending = Boolean(desired && desired.snapshotHash !== applied?.snapshotHash);
+  const canRemove = device.state !== 'revoked' && device.capabilities.layoutModes === true;
+  const confirmed = useResource<Published>(api, revisionPath(applied), 0);
+  const scheduled = useResource<Published>(api, pending && canRemove ? revisionPath(desired) : null, 0);
+  const action = useAction();
+  const pages = customPages(confirmed.value);
+  const scheduledPages = customPages(scheduled.value);
+
+  function remove(page: Page, count: number) {
+    if (!desired) return;
+    const note = count === 1 ? ' As telas de fábrica serão exibidas.' : '';
+    if (!window.confirm('Remover "' + page.title + '" deste painel?' + note)) return;
+    void action.perform(async () => {
+      try {
+        await api.write('DELETE', entityPath(path + '/pages', page.id), undefined, '"' + desired.snapshotHash + '"');
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 412) reload();
+        throw error;
+      }
+      reload();
+    }, 'Remoção solicitada. Confira a confirmação em Revisão aplicada.');
+  }
+
+  return <div className="stack">
+    <h3>Telas personalizadas no ESP</h3>
+    <ActionFeedback action={action} />
+    {(pending || device.state === 'offline') && applied && <small>Última configuração confirmada pelo painel.</small>}
+    <ErrorNotice error={confirmed.error} />
+    {confirmed.pending && <Loading>Carregando telas do painel.</Loading>}
+    {!confirmed.pending && !confirmed.error && pages.length === 0 &&
+      <p className="muted">Nenhuma tela personalizada confirmada.</p>}
+    {pages.length > 0 && <PanelPageList pages={pages} busy={action.busy}
+      onRemove={canRemove && !pending ? page => remove(page, pages.length) : undefined} />}
+    {pending && canRemove && (scheduledPages.length > 0 || Boolean(scheduled.error)) && <details className="panel-pages-pending">
+      <summary>Telas da revisão desejada</summary>
+      <ErrorNotice error={scheduled.error} />
+      {scheduledPages.length > 0 && <PanelPageList pages={scheduledPages} busy={action.busy}
+        onRemove={page => remove(page, scheduledPages.length)} />}
+    </details>}
+  </div>;
+}
+
 function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: string; onClose: () => void }) {
   const { value: device, pending, error } = useResource<Device>(api, path, refresh);
-  const desired = useResource<Profile>(api, device?.desired ? entityPath('/profiles', device.desired.profileId) : null, refresh);
-  const otherApplied = device?.applied && device.applied.profileId !== device.desired?.profileId ? device.applied : null;
-  const applied = useResource<Profile>(api, otherApplied ? entityPath('/profiles', otherApplied.profileId) : null, refresh);
   const action = useAction();
   const restore = useAction();
   function rename(event: FormEvent<HTMLFormElement>) {
@@ -131,12 +170,8 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
       </div>
       {device.kind === 'panel' && <div className="detail-section stack">
         <h3>Configuração do painel</h3>
-        <div className="two-columns">
-          <SnapshotSummary label="Revisão desejada" reference={device.desired} name={desired.value?.name} />
-          <SnapshotSummary label="Revisão aplicada" reference={device.applied} name={(otherApplied ? applied : desired).value?.name} />
-        </div>
-        {device.desired && device.desired.snapshotHash !== device.applied?.snapshotHash &&
-          <p className="muted">O painel ainda não confirmou a revisão desejada.</p>}
+        <PanelLayoutStatus {...{ device, api, refresh }} />
+        {device.capabilities.snapshots === true && <PanelPages {...{ device, path, api, reload }} />}
         {device.state !== 'revoked' && (device.capabilities.snapshots === true ? <AssignRevision {...{ device, path, api, refresh, reload }} />
           : <p className="muted">{device.capabilities.snapshots === false
             ? 'O firmware atual não aplica snapshots.'

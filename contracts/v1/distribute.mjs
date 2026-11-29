@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const source = dirname(fileURLToPath(import.meta.url));
 const portable = ['nexapanel.schema.json', 'catalog.json', '.gitattributes'];
-const serverOnly = ['openapi.json', 'examples.json', 'constraints.mjs'];
+const serverOnly = ['openapi.json', 'examples.json', 'constraints.mjs', 'layout.mjs'];
 const manifestFile = 'manifest.json';
 
 function hashes(directory, names) {

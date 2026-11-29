@@ -143,12 +143,17 @@ export function snapshotRef(db: DatabaseSync, id: string, kind: 'desired' | 'app
 }
 
 export function deviceView(db: DatabaseSync, row: Device, online: boolean) {
+  const desired = snapshotRef(db,row.id,'desired');
+  const rejection = desired && db.prepare('SELECT code FROM snapshot_rejections WHERE panel_id=? AND snapshot_hash=?')
+    .get(row.id,desired.snapshotHash);
   return {
     id:row.id,kind:row.kind,name:row.name,state:row.revoked_at ? 'revoked' : online ? 'online' : 'offline',
     capabilities:row.capabilities ? JSON.parse(row.capabilities) : {},
+    ...(row.limits_json ? { limits:JSON.parse(row.limits_json) } : {}),
     appVersion:row.app_version,
     lastSeenAt:row.last_seen === null ? null : utc(row.last_seen),
-    desired:snapshotRef(db,row.id,'desired'),applied:snapshotRef(db,row.id,'applied'),
+    desired,applied:snapshotRef(db,row.id,'applied'),
+    rejected:rejection ? { ...desired,code:rejection.code } : null,
   };
 }
 

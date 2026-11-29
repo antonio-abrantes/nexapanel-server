@@ -9,7 +9,7 @@ type Widget = { actionId?: string; kind: string; props: { variant?: string; targ
 type Page = { id: string; title: string; widgets: Widget[] };
 type Draft = { pages: Page[]; navigation: { mode: string; pageIntervalMs: number; idleResumeMs: number; homePageId?: string } };
 type Snapshot = Draft & { profileId: string; revision: number; layoutMode?: 'append' | 'replace' | 'factory' };
-type AssignmentMode = 'append' | 'replace';
+type AssignmentMode = 'append' | 'replace' | 'update';
 export type SnapshotRef = { profileId: string; revision: number; snapshotHash: string };
 type RevisionRow = { profile_id: string; revision: number; hash: string; bytes: Uint8Array };
 const emptyDraft = {
@@ -98,7 +98,9 @@ export function publishProfile(db: DatabaseSync, id: string, tag: string | undef
     if (draft.pages.some(page => page.widgets.some(widget => widget.actionId !== undefined))) {
       throw new HttpError(409,'unavailable','A publicação de ações exige uma versão registrada da ação.');
     }
-    const number = db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM revisions WHERE profile_id=?').get(id);
+    const number = db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM (' +
+      'SELECT max(revision) AS revision FROM revisions WHERE profile_id=? UNION ALL ' +
+      'SELECT max(revision) FROM deleted_revisions WHERE profile_id=?)').get(id,id);
     const revision = Number(number?.n);
     assertContract('Revision',revision);
     const snapshot = encodeSnapshot(snapshotValue(id,revision,draft));
@@ -114,6 +116,22 @@ export function listRevisions(db: DatabaseSync, id: string, offset: number, limi
   const items = db.prepare('SELECT profile_id,revision,hash FROM revisions WHERE profile_id=? ORDER BY revision DESC LIMIT ? OFFSET ?')
     .all(id,limit,offset).map(row => ({profileId:row.profile_id,revision:row.revision,snapshotHash:row.hash}));
   return { items,offset,total };
+}
+
+export function deleteRevision(db: DatabaseSync, profileId: string, revision: number) {
+  if (isPanelLayout(profileId)) throw new HttpError(409,'conflict','Este layout pertence à configuração de um painel.');
+  transaction(db, () => {
+    const snapshot = readRevision(db,profileId,revision) as Snapshot;
+    const inUse = db.prepare(
+      'SELECT 1 FROM assignments WHERE profile_id=? AND revision=? UNION ALL ' +
+      'SELECT 1 FROM applied_snapshots WHERE profile_id=? AND revision=? LIMIT 1'
+    ).get(profileId,revision,profileId,revision);
+    if (inUse) throw new HttpError(409,'conflict',
+      'A revisão está desejada ou aplicada em um painel. Aplique outra revisão ou restaure as telas de fábrica antes de excluí-la.');
+    db.prepare('INSERT INTO deleted_revisions VALUES (?,?,?)')
+      .run(profileId,revision,JSON.stringify(snapshot.pages.map(page => page.id)));
+    db.prepare('DELETE FROM revisions WHERE profile_id=? AND revision=?').run(profileId,revision);
+  });
 }
 
 function assignmentLimits(db: DatabaseSync, panelId: string) {
@@ -142,13 +160,17 @@ function validateAssignment(snapshot: Snapshot, target: ReturnType<typeof assign
 function saveAssignment(db: DatabaseSync, panelId: string, reference: SnapshotRef) {
   db.prepare('INSERT INTO assignments VALUES (?,?,?,?) ON CONFLICT(panel_id) DO UPDATE SET profile_id=excluded.profile_id,revision=excluded.revision,updated_at=excluded.updated_at')
     .run(panelId,reference.profileId,reference.revision,Date.now());
+  db.prepare('DELETE FROM snapshot_rejections WHERE panel_id=?').run(panelId);
   return reference;
+}
+
+function scopedPageId(profileId: string, pageId: string) {
+  return 'page-' + createHash('sha256').update(profileId).update('\0').update(pageId).digest('hex').slice(0,32);
 }
 
 function scopedPages(snapshot: Snapshot) {
   if (isPanelLayout(snapshot.profileId)) return snapshot;
-  const ids = new Map(snapshot.pages.map(page => [page.id,
-    'page-' + createHash('sha256').update(snapshot.profileId).update('\0').update(page.id).digest('hex').slice(0,32)]));
+  const ids = new Map(snapshot.pages.map(page => [page.id,scopedPageId(snapshot.profileId,page.id)]));
   const navigation = { ...snapshot.navigation };
   if (navigation.homePageId) navigation.homePageId = ids.get(navigation.homePageId)!;
   return { ...snapshot,navigation,pages:snapshot.pages.map(page => ({
@@ -160,6 +182,30 @@ function scopedPages(snapshot: Snapshot) {
         : widget;
     }),
   })) };
+}
+
+function updateProfilePages(db: DatabaseSync, base: Snapshot, selected: Snapshot): Draft {
+  const owned = new Set<string>();
+  const history = db.prepare('SELECT bytes FROM revisions WHERE profile_id=?');
+  for (const row of history.iterate(selected.profileId)) {
+    const snapshot = JSON.parse(Buffer.from(row.bytes as Uint8Array).toString('utf8')) as Snapshot;
+    for (const page of snapshot.pages) owned.add(scopedPageId(selected.profileId,page.id));
+  }
+  for (const row of db.prepare('SELECT page_ids FROM deleted_revisions WHERE profile_id=?').iterate(selected.profileId)) {
+    for (const id of JSON.parse(String(row.page_ids)) as string[]) owned.add(scopedPageId(selected.profileId,id));
+  }
+  const first = base.pages.findIndex(page => owned.has(page.id));
+  if (first < 0) throw new HttpError(409,'conflict','Este perfil ainda não está no painel. Use Adicionar páginas.');
+
+  const pages = base.pages.filter(page => !owned.has(page.id));
+  pages.splice(first,0,...selected.pages);
+  const navigation = { ...base.navigation };
+  if (navigation.homePageId && owned.has(navigation.homePageId) &&
+      !selected.pages.some(page => page.id === navigation.homePageId)) {
+    delete navigation.homePageId;
+    if (selected.navigation.homePageId) navigation.homePageId = selected.navigation.homePageId;
+  }
+  return { ...base,navigation,pages };
 }
 
 function storePanelLayout(db: DatabaseSync, panelId: string, snapshot: Snapshot, name: string,
@@ -184,22 +230,38 @@ export function assignRevision(db: DatabaseSync, panelId: string, profileId: str
     if (isPanelLayout(profileId)) throw new HttpError(404,'not_found','Perfil publicado inexistente.');
     const row = requireRevision(db,profileId,revision);
     const selected = JSON.parse(Buffer.from(row.bytes).toString('utf8')) as Snapshot;
-    if (mode === 'replace') {
+    const previous = snapshotRef(db,panelId,'desired') ?? null;
+    if (mode === 'replace' || (mode === 'update' && previous?.profileId === profileId)) {
       validateAssignment(selected,target);
       return saveAssignment(db,panelId,{ profileId,revision,snapshotHash:row.hash });
     }
 
     if (target.capabilities.layoutModes !== true)
-      throw new HttpError(409,'catalog_incompatible','Atualize o firmware do painel para adicionar páginas.');
-    const previous = snapshotRef(db,panelId,'desired') ?? null;
+      throw new HttpError(409,'catalog_incompatible','Atualize o firmware do painel para compor páginas.');
     const current = previous ? readRevision(db,previous.profileId,previous.revision) as Snapshot : undefined;
     const base = current && current.layoutMode !== 'factory' ? scopedPages(current) : undefined;
     const incoming = scopedPages(selected);
+    if (mode === 'update') {
+      if (!base) throw new HttpError(409,'conflict','Este perfil ainda não está no painel. Use Adicionar páginas.');
+      const composite = {
+        ...updateProfilePages(db,base,incoming),profileId:'layout-'+panelId,
+        revision:previous?.profileId === 'layout-'+panelId ? previous.revision : 1,
+        layoutMode:base.layoutMode ?? 'replace',
+      } satisfies Snapshot;
+      return storePanelLayout(db,panelId,composite,'Telas personalizadas',target,previous);
+    }
     const merged = new Map((base?.pages ?? []).map(page => [page.id,page]));
     for (const page of incoming.pages) {
       if (!merged.has(page.id)) merged.set(page.id,page);
     }
-    if (previous && base && merged.size === base.pages.length) return previous;
+    if (previous && base && merged.size === base.pages.length) {
+      if (incoming.pages.some(page => JSON.stringify(merged.get(page.id)) !== JSON.stringify(page))) {
+        throw new HttpError(409,'conflict',
+          'As páginas desta revisão já estão no painel. Clique em Atualizar páginas do perfil para aplicar as edições.',
+          'assignment.mode');
+      }
+      return previous;
+    }
     const composite = {
       ...(base ?? incoming),profileId:'layout-'+panelId,
       revision:previous?.profileId === 'layout-'+panelId ? previous.revision : 1,
@@ -210,15 +272,50 @@ export function assignRevision(db: DatabaseSync, panelId: string, profileId: str
   });
 }
 
+function assignFactoryLayout(db: DatabaseSync, panelId: string, target: ReturnType<typeof assignmentLimits>): SnapshotRef {
+  const snapshot = { ...snapshotValue(factoryProfile,1,emptyDraft),layoutMode:'factory' } as Snapshot;
+  validateAssignment(snapshot,target);
+  const existing = db.prepare('SELECT hash FROM revisions WHERE profile_id=? AND revision=1').get(factoryProfile);
+  if (existing) return saveAssignment(db,panelId,{profileId:factoryProfile,revision:1,snapshotHash:String(existing.hash)});
+  return storePanelLayout(db,panelId,snapshot,'Telas de fábrica',target,null);
+}
+
 export function restoreFactoryLayout(db: DatabaseSync, panelId: string): SnapshotRef {
+  return transaction(db, () => assignFactoryLayout(db,panelId,assignmentLimits(db,panelId)));
+}
+
+export function removePanelPage(db: DatabaseSync, panelId: string, pageId: string, tag: string | undefined): SnapshotRef {
+  if (!tag || !/^"[a-f0-9]{64}"$/.test(tag)) throw new HttpError(400,'invalid_input','Informe o hash da configuração em If-Match.');
   return transaction(db, () => {
     const target = assignmentLimits(db,panelId);
-    const previous = snapshotRef(db,panelId,'desired') ?? null;
-    const snapshot = { ...snapshotValue(factoryProfile,1,emptyDraft),layoutMode:'factory' } as Snapshot;
-    validateAssignment(snapshot,target);
-    const existing = db.prepare('SELECT hash FROM revisions WHERE profile_id=? AND revision=1').get(factoryProfile);
-    if (existing) return saveAssignment(db,panelId,{profileId:factoryProfile,revision:1,snapshotHash:String(existing.hash)});
-    return storePanelLayout(db,panelId,snapshot,'Telas de fábrica',target,previous);
+    const previous = snapshotRef(db,panelId,'desired');
+    if (!previous || tag !== '"' + previous.snapshotHash + '"') {
+      throw new HttpError(412,'edit_conflict','A configuração do painel mudou. Confira a lista atual antes de remover.');
+    }
+    const snapshot = readRevision(db,previous.profileId,previous.revision) as Snapshot;
+    if (snapshot.layoutMode === 'factory' || !snapshot.pages.some(page => page.id === pageId)) {
+      throw new HttpError(404,'not_found','Tela personalizada não encontrada neste painel.');
+    }
+    if (snapshot.pages.length === 1) return assignFactoryLayout(db,panelId,target);
+
+    const base = scopedPages(snapshot);
+    const removedId = isPanelLayout(snapshot.profileId) ? pageId : scopedPageId(snapshot.profileId,pageId);
+    const navigation = { ...base.navigation };
+    if (navigation.homePageId === removedId) delete navigation.homePageId;
+    const pages = base.pages.filter(page => page.id !== removedId).map(page => ({
+      ...page,
+      widgets: page.widgets.map(widget => {
+        if (widget.kind !== 'button' || widget.props.targetPageId !== removedId) return widget;
+        const props = { ...widget.props };
+        delete props.targetPageId;
+        return { ...widget,props };
+      }),
+    }));
+    const next = {
+      ...base,profileId:'layout-'+panelId,revision:base.revision,
+      layoutMode:base.layoutMode ?? 'replace',navigation,pages,
+    } satisfies Snapshot;
+    return storePanelLayout(db,panelId,next,'Telas personalizadas',target,previous);
   });
 }
 
@@ -247,6 +344,16 @@ export function confirmApplied(db: DatabaseSync, panelId: string, reference: Sna
         expected.snapshotHash !== reference.snapshotHash.toLowerCase()) return false;
     db.prepare('INSERT INTO applied_snapshots VALUES (?,?,?,?) ON CONFLICT(panel_id) DO UPDATE SET profile_id=excluded.profile_id,revision=excluded.revision,updated_at=excluded.updated_at')
       .run(panelId,reference.profileId,reference.revision,Date.now());
+    db.prepare('DELETE FROM snapshot_rejections WHERE panel_id=?').run(panelId);
     return true;
   });
+}
+
+export function recordRejection(db: DatabaseSync, panelId: string, reference: SnapshotRef & { code: string }) {
+  const expected = snapshotRef(db,panelId,'desired');
+  if (expected?.profileId !== reference.profileId || expected.revision !== reference.revision ||
+      expected.snapshotHash !== reference.snapshotHash.toLowerCase()) return false;
+  db.prepare('INSERT INTO snapshot_rejections VALUES (?,?,?) ON CONFLICT(panel_id) DO UPDATE SET snapshot_hash=excluded.snapshot_hash,code=excluded.code')
+    .run(panelId,expected.snapshotHash,reference.code);
+  return true;
 }

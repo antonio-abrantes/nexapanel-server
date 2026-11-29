@@ -82,7 +82,7 @@ function useLive(reload: () => void, checkSession: () => Promise<void>) {
         setConnection('retrying');
         void checkSession();
       };
-      for (const type of ['device.changed', 'pairing.changed', 'profile.changed', 'profile.published']) {
+      for (const type of ['device.changed', 'pairing.changed', 'profile.changed', 'profile.published', 'snapshot.rejected']) {
         events.addEventListener(type, scheduleRefresh);
       }
     }
