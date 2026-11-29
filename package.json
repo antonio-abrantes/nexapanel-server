@@ -1,0 +1,12 @@
+{
+  "name": "nexapanel-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.20.0" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/main.ts",
+    "backup": "node --env-file-if-exists=.env src/backup.ts",
+    "contract:verify": "node contracts/v1/distribute.mjs verify"
+  }
+}

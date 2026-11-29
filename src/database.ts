@@ -1,0 +1,90 @@
+import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export const databaseName = 'nexapanel.sqlite';
+export const keyName = 'secrets.key';
+
+const migrations = [
+  {
+    version: 1,
+    sql: 
+      "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL, created_at INTEGER NOT NULL);" +
+      "CREATE TABLE sessions (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), csrf TEXT NOT NULL, expires_at INTEGER NOT NULL);" +
+      "CREATE INDEX sessions_expiry ON sessions(expires_at);" +
+      "CREATE TABLE devices (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('panel','agent')), device_id TEXT NOT NULL, name TEXT NOT NULL, credential_hash TEXT UNIQUE, revoked_at INTEGER, capabilities TEXT, limits_json TEXT, app_version TEXT, last_seen INTEGER, created_at INTEGER NOT NULL, UNIQUE(kind,device_id));" +
+      "CREATE TABLE pairings (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('panel','agent')), device_id TEXT NOT NULL, name TEXT NOT NULL, secret_hash TEXT NOT NULL, idem TEXT NOT NULL, code TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected','expired','revoked','consumed')), UNIQUE(kind,device_id,idem));" +
+      "CREATE UNIQUE INDEX pairings_code_active ON pairings(code) WHERE status IN ('pending','approved');" +
+      "CREATE INDEX pairings_expiry ON pairings(expires_at);" +
+      "CREATE TABLE profiles (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL);" +
+      "CREATE TABLE profile_drafts (profile_id TEXT PRIMARY KEY REFERENCES profiles(id), edit_version INTEGER NOT NULL, draft TEXT NOT NULL, updated_at INTEGER NOT NULL);" +
+      "CREATE TABLE revisions (profile_id TEXT NOT NULL REFERENCES profiles(id), revision INTEGER NOT NULL, hash TEXT NOT NULL, bytes BLOB NOT NULL, action_versions TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, PRIMARY KEY(profile_id, revision));" +
+      "CREATE TABLE assignments (panel_id TEXT PRIMARY KEY REFERENCES devices(id), profile_id TEXT NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL, FOREIGN KEY(profile_id,revision) REFERENCES revisions(profile_id,revision));" +
+      "CREATE TABLE applied_snapshots (panel_id TEXT PRIMARY KEY REFERENCES devices(id), profile_id TEXT NOT NULL, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL, FOREIGN KEY(profile_id,revision) REFERENCES revisions(profile_id,revision));" +
+      "CREATE TABLE secrets (id TEXT PRIMARY KEY, encrypted BLOB NOT NULL, created_at INTEGER NOT NULL);",
+  },
+];
+
+export function transaction<T>(db: DatabaseSync, work: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function openDatabase(directory: string, setupToken: string | undefined) {
+  const file = join(directory, databaseName);
+  const keyPath = join(directory, keyName);
+  const existing = existsSync(file);
+  if (existing !== existsSync(keyPath)) {
+    throw new Error('Banco e chave persistente devem estar juntos. Confira o diretório ou restaure o backup.');
+  }
+  if (!existing) {
+    if (!setupToken) throw new Error('Defina NEXAPANEL_SETUP_TOKEN antes de iniciar um banco novo.');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(keyPath, randomBytes(32), { flag: 'wx', mode: 0o600 });
+  }
+  const key = readFileSync(keyPath);
+  if (key.length !== 32) throw new Error('A chave persistente precisa ter 32 bytes.');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
+    db.exec('CREATE TABLE IF NOT EXISTS migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)');
+    const rows = db.prepare('SELECT version FROM migrations ORDER BY version').all();
+    if (rows.some((row, index) => row.version !== migrations[index]?.version)) throw new Error('Versão de banco incompatível.');
+    for (const migration of migrations.slice(rows.length)) {
+      transaction(db, () => {
+        db.exec(migration.sql);
+        db.prepare('INSERT INTO migrations VALUES (?, ?)').run(migration.version, Date.now());
+      });
+    }
+    if (!setupToken && !db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
+      throw new Error('Defina NEXAPANEL_SETUP_TOKEN para criar o primeiro administrador.');
+    }
+    return { db, key, file };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+export function sealSecret(key: Buffer, id: string, value: Buffer) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.from(id));
+  return Buffer.concat([nonce, cipher.update(value), cipher.final(), cipher.getAuthTag()]);
+}
+
+export function openSecret(key: Buffer, id: string, encrypted: Buffer) {
+  if (encrypted.length < 28) throw new Error('Registro de segredo inválido.');
+  const decipher = createDecipheriv('aes-256-gcm', key, encrypted.subarray(0, 12));
+  decipher.setAAD(Buffer.from(id));
+  decipher.setAuthTag(encrypted.subarray(-16));
+  return Buffer.concat([decipher.update(encrypted.subarray(12, -16)), decipher.final()]);
+}
