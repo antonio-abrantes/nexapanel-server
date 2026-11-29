@@ -7,6 +7,7 @@ import { Pairings } from './pairings';
 import { Profiles } from './profiles';
 import { ClockSettings } from './clock-settings';
 import { Sources } from './sources';
+import { Actions } from './actions';
 import { ActionFeedback, ErrorNotice, Loading, StateBadge, useAction, useResource } from './shared';
 import './styles.css';
 
@@ -17,6 +18,7 @@ const sections = {
   pareamento: { title: 'Pareamento', description: 'Aprove uma solicitação com o código exibido no próprio dispositivo.' },
   perfis: { title: 'Perfis', description: 'Gerencie os perfis e as revisões que podem ser atribuídas aos painéis.' },
   fontes: { title: 'Fontes', description: 'Configure consultas HTTP e confira os valores dos widgets.' },
+  acoes: { title: 'Ações', description: 'Vincule webhooks e comandos do Home Assistant aos botões dos painéis.' },
   configuracoes: { title: 'Configurações', description: 'Escolha a localização e o fuso horário usados na tela Relógio.' },
 } as const;
 type Section = keyof typeof sections;
@@ -84,7 +86,8 @@ function useLive(reload: () => void, checkSession: () => Promise<void>) {
         setConnection('retrying');
         void checkSession();
       };
-      for (const type of ['device.changed', 'pairing.changed', 'profile.changed', 'profile.published', 'snapshot.rejected']) {
+      for (const type of ['device.changed', 'pairing.changed', 'profile.changed', 'profile.published', 'snapshot.rejected',
+        'action.changed', 'execution.changed']) {
         events.addEventListener(type, scheduleRefresh);
       }
     }
@@ -182,6 +185,7 @@ function Admin({ session, onExpired, onLogout }: { session: Session; onExpired: 
           {section === 'pareamento' && <Pairings {...{ api, refresh, reload }} />}
           {section === 'perfis' && <Profiles {...{ api, refresh, reload }} />}
           {section === 'fontes' && <Sources {...{ api, refresh, reload }} />}
+          {section === 'acoes' && <Actions {...{ api, refresh, reload }} />}
           {section === 'configuracoes' && <ClockSettings {...{ api, refresh }} />}
         </>}
       </main>

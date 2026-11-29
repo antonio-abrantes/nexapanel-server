@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { entityPath, listPath, type AdminApi, type AssignmentMode, type Device, type DraftRecord, type HttpSource, type List, type Profile, type Published, type SnapshotRef } from './api';
+import { entityPath, listPath, loadDevices, type AdminApi, type AssignmentMode, type Device, type DraftRecord, type HttpSource, type List, type Profile, type Published, type RemoteAction, type SnapshotRef } from './api';
 import { ActionFeedback, Empty, ErrorNotice, Loading, Pager, useAction, useResource } from './shared';
 
 import { DraftEditor } from './draft-editor';
@@ -8,17 +8,6 @@ import { PanelPreview } from './panel-preview';
 import { applyRevision, AssignmentModeField, PanelLayoutStatus, assignmentCopy } from './panel-assignment';
 
 type Props = { api: AdminApi; refresh: number; reload: () => void };
-
-async function loadDevices(api: AdminApi, path: string, signal: AbortSignal) {
-  const devices: Device[] = [];
-  let offset = 0;
-  for (;;) {
-    const result = await api.get<List<Device>>(path + '?limit=100&offset=' + offset, signal);
-    devices.push(...result.items);
-    offset += result.items.length;
-    if (result.items.length === 0 || offset >= result.total) return devices;
-  }
-}
 
 function RevisionAssignment({ revision, panels, api, refresh, reload }: Props & { revision: Published; panels: Device[] }) {
   const [panelId, setPanelId] = useState('');
@@ -112,6 +101,7 @@ function ProfileDetails({ id, api, refresh, reload, onClose, onDelete, onDirty }
   const panels = useResource(api, '/panels', refresh, loadDevices);
   const computers = useResource(api, '/computers', refresh, loadDevices);
   const sources = useResource<{items:HttpSource[]}>(api,'/sources',refresh);
+  const actions = useResource<{items:RemoteAction[]}>(api,'/actions',refresh);
   const [revision, setRevision] = useState<number>();
   const [targetIds, setTargetIds] = useState<string[]>([]);
   const eligible = (panels.value ?? []).filter(panel => panel.state !== 'revoked');
@@ -141,7 +131,7 @@ function ProfileDetails({ id, api, refresh, reload, onClose, onDelete, onDirty }
         }}>Excluir perfil</button>
       </div>
       <ErrorNotice error={draft.error} />
-      <ErrorNotice error={panels.error ?? computers.error ?? sources.error} />
+      <ErrorNotice error={panels.error ?? computers.error ?? sources.error ?? actions.error} />
       {eligible.length > 0 && <details className="editor-targets">
         <summary>Painéis de referência{targets.length > 0 ? ' · ' + targets.length : ''}</summary>
         <p className="muted">O editor usa a capacidade comum dos painéis selecionados.</p>
@@ -154,7 +144,7 @@ function ProfileDetails({ id, api, refresh, reload, onClose, onDelete, onDirty }
       </details>}
       {draft.pending && !draft.value && <Loading>Carregando rascunho.</Loading>}
       {draft.value && <DraftEditor {...{ path, api, reload, targets, onDirty }} profileId={id} record={draft.value}
-        computers={computers.value ?? []} sources={sources.value?.items ?? []} onPublished={setRevision} />}
+        computers={computers.value ?? []} sources={sources.value?.items ?? []} actions={actions.value?.items ?? []} onPublished={setRevision} />}
       <RevisionList {...{ path, api, refresh, reload }} panels={eligible} selected={revision} setSelected={setRevision} />
     </>}
   </section>;

@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { catalog, ContractViolation } from '../contracts/v1/constraints.mjs';
+import type { Actions } from './actions.ts';
+import type { ActionRegistry } from './action-registry.ts';
 import { authenticate, bearer, bootstrap, hasAdministrator, login, sameSecret, sessionCookie, sessionView, type Session } from './auth.ts';
 import { searchClockLocations, type Clock } from './clock.ts';
 import { loopback, type Config } from './config.ts';
@@ -118,6 +120,14 @@ function pagination(path: URL) {
   return {offset:Number(offset),limit:Number(limit)};
 }
 
+function actionVersion(request: IncomingMessage) {
+  const version = request.headers['if-match'];
+  if (!version || !/^"[1-9][0-9]{0,9}"$/.test(version)) {
+    throw new HttpError(400,'invalid_input','Informe a versão da ação em If-Match.');
+  }
+  return Number(version.slice(1,-1));
+}
+
 function checkAdminOrigin(request: IncomingMessage, config: Config) {
   const host = request.headers.host ?? '';
   if (!config.tls && (!loopback(request.socket.remoteAddress) ||
@@ -136,7 +146,8 @@ function matchEtag(header: string | undefined, current: string) {
   });
 }
 
-export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: ReturnType<typeof rateLimit>, clock: Clock, sources: Sources) {
+export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: ReturnType<typeof rateLimit>,
+                           clock: Clock, sources: Sources, registry: ActionRegistry, actions: Actions) {
   const routes: Route[] = [];
 
   function route(method: string, pattern: string, access: string, handler: Route['handler']) {
@@ -219,6 +230,41 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
   route('POST','/api/v1/sources/test','write',async context => {
     if (!allow('source-check:'+context.session!.id,12) || !allow('source-check:global',60)) rejectRate();
     respond(context.response,200,await sources.inspect(await input(context,'SourceRequestTest',16384)));
+  });
+
+  route('GET','/api/v1/actions','admin',({response}) => respond(response,200,{items:registry.list()}));
+  route('GET','/api/v1/actions/:id','admin',({response,params}) =>
+    respond(response,200,registry.details(registry.requireAction(params.id))));
+  route('POST','/api/v1/actions','write',async context => {
+    const saved = registry.save(await input(context,'AdminActionSave',110000));
+    live.notify('action.changed',{id:saved.id});
+    respond(context.response,201,saved);
+  });
+  route('PUT','/api/v1/actions/:id','write',async context => {
+    const version = actionVersion(context.request);
+    const saved = registry.save(await input(context,'AdminActionSave',110000),context.params.id,version);
+    live.notify('action.changed',{id:saved.id});
+    respond(context.response,200,saved);
+  });
+  route('DELETE','/api/v1/actions/:id','write',({request,response,params}) => {
+    registry.remove(params.id,actionVersion(request));
+    live.notify('action.changed',{id:params.id});
+    respond(response,204);
+  });
+  route('GET','/api/v1/action-executions','admin',({response,path}) => {
+    const {offset,limit} = pagination(path);
+    const actionId = path.searchParams.get('actionId') ?? undefined;
+    if (actionId !== undefined) assertContract('Id',actionId);
+    respond(response,200,actions.list(offset,limit,actionId));
+  });
+  route('POST','/api/v1/actions/:id/test','write',async context => {
+    if (!allow('action-test:'+context.session!.id,12) || !allow('action-test:global',60)) rejectRate();
+    const version = actionVersion(context.request);
+    const {targetState} = await input(context,'AdminActionTest',256);
+    const job = actions.test(context.params.id,version,context.session!.id,targetState,
+      result => live.notify('execution.changed',{id:result.executionId}));
+    live.notify('execution.changed',{id:job.executionId});
+    respond(context.response,202,job);
   });
 
   route('POST','/api/v1/pairings','pair-create',async context => {

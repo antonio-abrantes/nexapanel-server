@@ -41,6 +41,26 @@ const migrations = [
     version: 5,
     sql: "CREATE TABLE sources (id TEXT PRIMARY KEY, config TEXT NOT NULL, credentials BLOB NOT NULL, version INTEGER NOT NULL);",
   },
+  {
+    version: 6,
+    sql: "CREATE TABLE actions (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, version INTEGER NOT NULL, enabled INTEGER NOT NULL, confirmation INTEGER NOT NULL, allowed_panels TEXT NOT NULL, timeout_ms INTEGER NOT NULL, encrypted BLOB NOT NULL);" +
+      "CREATE TABLE action_executions (panel_id TEXT NOT NULL, request_id TEXT NOT NULL, session_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, execution_state TEXT NOT NULL, feedback_state TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(panel_id,request_id));" +
+      "CREATE INDEX action_execution_created ON action_executions(created_at);",
+  },
+  {
+    version: 7,
+    sql: "ALTER TABLE actions ADD COLUMN mode TEXT NOT NULL DEFAULT 'trigger';" +
+      "CREATE TABLE action_states (action_id TEXT PRIMARY KEY REFERENCES actions(id), version INTEGER NOT NULL, " +
+      "value TEXT NOT NULL CHECK(value IN ('on','off')), observed_at INTEGER NOT NULL);",
+  },
+  {
+    version: 8,
+    sql: "CREATE INDEX action_execution_by_action ON action_executions(json_extract(result,'$.actionId'),created_at DESC,panel_id,request_id);",
+  },
+  {
+    version: 9,
+    sql: "ALTER TABLE action_executions ADD COLUMN action_name TEXT;",
+  },
 ];
 
 export function transaction<T>(db: DatabaseSync, work: () => T): T {

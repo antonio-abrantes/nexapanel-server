@@ -18,6 +18,7 @@ for (const [ip,bits] of [['2001::',23], ['2001:db8::',32], ['2002::',16], ['3fff
 const publicV6 = new BlockList();
 publicV6.addSubnet('2000::',3,'ipv6');
 const maxBody = 256 * 1024;
+export type OutboundRequest = { url: string; headers: Record<string,string>; method: string; body?: unknown };
 
 export class SourceReadError extends Error {
   readonly code: string;
@@ -86,8 +87,8 @@ export function createDestinationPolicy(ranges = '') {
     }
   }
 
-  async function getJson(value: string, headers: Record<string,string>, signal: AbortSignal) {
-    const url = destinationUrl(value);
+  async function exchange(input: OutboundRequest, signal: AbortSignal) {
+    const url = destinationUrl(input.url);
     const host = url.hostname.replace(/^\[|\]$/g,'');
     const addresses = await resolve(host,signal);
     signal.throwIfAborted();
@@ -96,17 +97,19 @@ export function createDestinationPolicy(ranges = '') {
     const address = addresses[0];
     const family = isIP(address);
     const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
-    return new Promise<unknown>((done,fail) => {
+    const body = input.body === undefined ? undefined : Buffer.from(JSON.stringify(input.body));
+    if (body && body.length > 16384) throw new SourceReadError('request_limit');
+    return new Promise<{status: number; json: unknown}>((done,fail) => {
       const req = request(url,{
-        method:'GET', agent:false, autoSelectFamily:false, family, signal, maxHeaderSize:8192,
-        headers:{Accept:'application/json', ...headers},
+        method:input.method, agent:false, autoSelectFamily:false, family, signal, maxHeaderSize:8192,
+        headers:{Accept:'application/json', ...input.headers,
+          ...(body && {'content-type':'application/json','content-length':String(body.length)})},
         // Use the verified address while preserving the hostname used for TLS and HTTP.
         lookup:(_host,_opts,callback) => callback(null,address,family),
       },response => {
         const status = response.statusCode ?? 0;
         if (status < 200 || status >= 300) {
-          fail(new SourceReadError(status >= 300 && status < 400 ? 'redirect_blocked' :
-            status === 401 || status === 403 ? 'unauthorized' : 'http_error'));
+          done({status,json:undefined});
           response.destroy();
           return;
         }
@@ -124,13 +127,20 @@ export function createDestinationPolicy(ranges = '') {
           chunks.push(chunk);
         });
         response.on('end',() => {
-          try { done(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)))); }
-          catch { fail(new SourceReadError('json_invalid')); }
+          try { done({status,json:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)))}); }
+          catch { done({status,json:undefined}); }
         });
       });
       req.on('error',fail);
-      req.end();
+      req.end(body);
     });
   }
-  return { permits,getJson };
+  async function getJson(url: string, headers: Record<string,string>, signal: AbortSignal) {
+    const {status,json} = await exchange({url,headers,method:'GET'},signal);
+    if (status < 200 || status >= 300) throw new SourceReadError(status >= 300 && status < 400 ? 'redirect_blocked' :
+      status === 401 || status === 403 ? 'unauthorized' : 'http_error');
+    if (json === undefined) throw new SourceReadError('json_invalid');
+    return json;
+  }
+  return { permits,getJson,exchange };
 }

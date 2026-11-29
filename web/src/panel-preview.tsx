@@ -32,7 +32,7 @@ function face(item: Widget): ReactNode {
     case 'clock': return <div className="preview-center">--:--<small>Aguardando hora</small></div>;
     case 'button': return <div className="preview-center">
       <span>{symbols[item.props.icon ?? ''] ? symbols[item.props.icon!] + ' ' : ''}{item.props.label}</span>
-      {!item.props.targetPageId && <small>Indisponível</small>}
+      {!item.props.targetPageId && !item.actionId && <small>Indisponível</small>}
     </div>;
     case 'progress': return item.props.variant === 'arc'
       ? <div className="preview-arc"><div aria-hidden="true" /><span>—</span><small>{item.props.label}</small></div>

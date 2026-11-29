@@ -4,14 +4,16 @@ import { encodeSnapshot } from '../contracts/v1/constraints.mjs';
 import { assertContract, HttpError } from './contracts.ts';
 import { transaction } from './database.ts';
 import { findDevice, snapshotRef } from './devices.ts';
+import { switchMetric, switchSourcePrefix, type Binding } from './metrics.ts';
 
-type Widget = { actionId?: string; kind: string; props: { variant?: string; targetPageId?: string } };
+type Widget = { actionId?: string; kind: string; binding?: Binding; props: { variant?: string; targetPageId?: string; actionSwitch?: boolean } };
 type Page = { id: string; title: string; widgets: Widget[] };
 type Draft = { pages: Page[]; navigation: { mode: string; pageIntervalMs: number; idleResumeMs: number; homePageId?: string } };
 type Snapshot = Draft & { profileId: string; revision: number; layoutMode?: 'append' | 'replace' | 'factory' };
 type AssignmentMode = 'append' | 'replace' | 'update';
 export type SnapshotRef = { profileId: string; revision: number; snapshotHash: string };
-type RevisionRow = { profile_id: string; revision: number; hash: string; bytes: Uint8Array };
+type RevisionRow = { profile_id: string; revision: number; hash: string; bytes: Uint8Array; action_versions: string };
+type ActionVersions = Map<string,number>;
 const emptyDraft = {
   viewport: { width: 320, height: 240 },
   navigation: { mode:'hybrid',pageIntervalMs:10000,idleResumeMs:30000 },
@@ -83,6 +85,9 @@ export function replaceDraft(db: DatabaseSync, id: string, tag: string | undefin
   return transaction(db, () => {
     const current = readDraft(db,id);
     assertMatch(tag,current.editVersion);
+    if (draft.pages.some(page => page.widgets.some(widget => widget.props.actionSwitch))) {
+      throw new HttpError(400,'invalid_input','O modo ligar e desligar vem da ação escolhida.','actionId');
+    }
     encodeSnapshot(snapshotValue(id,1,draft));
     const editVersion = current.editVersion + 1;
     db.prepare('UPDATE profile_drafts SET edit_version=?,draft=?,updated_at=? WHERE profile_id=?')
@@ -95,17 +100,29 @@ export function publishProfile(db: DatabaseSync, id: string, tag: string | undef
   return transaction(db, () => {
     const { editVersion,draft } = readDraft(db,id);
     assertMatch(tag,editVersion);
-    if (draft.pages.some(page => page.widgets.some(widget => widget.actionId !== undefined))) {
-      throw new HttpError(409,'unavailable','A publicação de ações exige uma versão registrada da ação.');
+    const versions: ActionVersions = new Map();
+    const switches = new Set<string>();
+    const get = db.prepare('SELECT version,mode FROM actions WHERE id=? AND enabled=1');
+    for (const page of draft.pages) for (const widget of page.widgets) {
+      if (!widget.actionId || versions.has(widget.actionId)) continue;
+      const action = get.get(widget.actionId);
+      if (!action) throw new HttpError(409,'unavailable','Selecione uma ação cadastrada e habilitada.','actionId');
+      versions.set(widget.actionId,Number(action.version));
+      if (action.mode === 'switch') switches.add(widget.actionId);
     }
     const number = db.prepare('SELECT coalesce(max(revision),0)+1 AS n FROM (' +
       'SELECT max(revision) AS revision FROM revisions WHERE profile_id=? UNION ALL ' +
       'SELECT max(revision) FROM deleted_revisions WHERE profile_id=?)').get(id,id);
     const revision = Number(number?.n);
     assertContract('Revision',revision);
-    const snapshot = encodeSnapshot(snapshotValue(id,revision,draft));
-    db.prepare('INSERT INTO revisions (profile_id,revision,hash,bytes,created_at) VALUES (?,?,?,?,?)')
-      .run(id,revision,snapshot.snapshotHash,snapshot.bytes,Date.now());
+    const pages = draft.pages.map(page => ({...page,widgets:page.widgets.map(widget => {
+      if (!widget.actionId || !switches.has(widget.actionId)) return widget;
+      return {...widget,props:{...widget.props,actionSwitch:true},
+        binding:{sourceId:switchSourcePrefix+widget.actionId,metric:switchMetric}};
+    })}));
+    const snapshot = encodeSnapshot(snapshotValue(id,revision,{...draft,pages}));
+    db.prepare('INSERT INTO revisions (profile_id,revision,hash,bytes,created_at,action_versions) VALUES (?,?,?,?,?,?)')
+      .run(id,revision,snapshot.snapshotHash,snapshot.bytes,Date.now(),encodeVersions(versions));
     return { profileId:id,revision,snapshotHash:snapshot.snapshotHash };
   });
 }
@@ -151,6 +168,10 @@ function validateAssignment(snapshot: Snapshot, target: ReturnType<typeof assign
   assertContract('Snapshot',snapshot);
   if (snapshot.layoutMode !== undefined && target.capabilities.layoutModes !== true)
     throw new HttpError(409,'catalog_incompatible','Atualize o firmware do painel para usar esta opção de telas.');
+  if (target.capabilities.actionSwitches !== true &&
+      snapshot.pages.some(page => page.widgets.some(widget => widget.props.actionSwitch))) {
+    throw new HttpError(409,'catalog_incompatible','Atualize o firmware do painel para usar ações de ligar e desligar.');
+  }
   if (target.capabilities.snapshots !== undefined && target.capabilities.progressArc !== true &&
       snapshot.pages.some(page => page.widgets.some(widget => widget.kind === 'progress' && widget.props.variant === 'arc')))
     throw new HttpError(409,'catalog_incompatible','O painel não anunciou suporte a arcos.');
@@ -208,18 +229,43 @@ function updateProfilePages(db: DatabaseSync, base: Snapshot, selected: Snapshot
   return { ...base,navigation,pages };
 }
 
+const decodeVersions = (encoded: string): ActionVersions => new Map(Object.entries(JSON.parse(encoded)));
+const encodeVersions = (versions: ActionVersions) => JSON.stringify(Object.fromEntries([...versions].sort()));
+
+function layoutVersions(pages: Page[], source: (page: Page) => ActionVersions) {
+  const versions: ActionVersions = new Map();
+  for (const page of pages) {
+    const available = source(page);
+    for (const widget of page.widgets) {
+      if (!widget.actionId) continue;
+      const version = available.get(widget.actionId);
+      if (version === undefined || (versions.has(widget.actionId) && versions.get(widget.actionId) !== version)) {
+        throw new HttpError(409,'conflict','Publique e atualize as páginas que usam versões diferentes da mesma ação.');
+      }
+      versions.set(widget.actionId,version);
+    }
+  }
+  return versions;
+}
+
+export function publishedActionVersion(db: DatabaseSync, reference: SnapshotRef, id: string) {
+  return decodeVersions(requireRevision(db,reference.profileId,reference.revision).action_versions).get(id);
+}
+
 function storePanelLayout(db: DatabaseSync, panelId: string, snapshot: Snapshot, name: string,
-                          target: ReturnType<typeof assignmentLimits>, previous: SnapshotRef | null) {
+                          target: ReturnType<typeof assignmentLimits>, previous: SnapshotRef | null, versions: ActionVersions = new Map()) {
   const encoded = validateAssignment(snapshot,target);
-  if (previous?.profileId === snapshot.profileId && previous.snapshotHash === encoded.snapshotHash) return previous;
+  const actions = encodeVersions(versions);
+  if (previous?.profileId === snapshot.profileId && previous.snapshotHash === encoded.snapshotHash &&
+      requireRevision(db,previous.profileId,previous.revision).action_versions === actions) return previous;
   const last = db.prepare('SELECT max(revision) AS n FROM revisions WHERE profile_id=?').get(snapshot.profileId);
   const revision = Number(last?.n ?? 0) + 1;
   assertContract('Revision',revision);
   const bytes = encodeSnapshot({ ...snapshot,revision },target.limits,target.capabilities);
   const now = Date.now();
   db.prepare('INSERT OR IGNORE INTO profiles VALUES (?,?,?)').run(snapshot.profileId,name,now);
-  db.prepare('INSERT INTO revisions (profile_id,revision,hash,bytes,created_at) VALUES (?,?,?,?,?)')
-    .run(snapshot.profileId,revision,bytes.snapshotHash,bytes.bytes,now);
+  db.prepare('INSERT INTO revisions (profile_id,revision,hash,bytes,created_at,action_versions) VALUES (?,?,?,?,?,?)')
+    .run(snapshot.profileId,revision,bytes.snapshotHash,bytes.bytes,now,actions);
   return saveAssignment(db,panelId,{ profileId:snapshot.profileId,revision,snapshotHash:bytes.snapshotHash });
 }
 
@@ -241,6 +287,9 @@ export function assignRevision(db: DatabaseSync, panelId: string, profileId: str
     const current = previous ? readRevision(db,previous.profileId,previous.revision) as Snapshot : undefined;
     const base = current && current.layoutMode !== 'factory' ? scopedPages(current) : undefined;
     const incoming = scopedPages(selected);
+    const previousVersions = previous && base
+      ? decodeVersions(requireRevision(db,previous.profileId,previous.revision).action_versions) : new Map<string,number>();
+    const incomingVersions = decodeVersions(row.action_versions);
     if (mode === 'update') {
       if (!base) throw new HttpError(409,'conflict','Este perfil ainda não está no painel. Use Adicionar páginas.');
       const composite = {
@@ -248,14 +297,16 @@ export function assignRevision(db: DatabaseSync, panelId: string, profileId: str
         revision:previous?.profileId === 'layout-'+panelId ? previous.revision : 1,
         layoutMode:base.layoutMode ?? 'replace',
       } satisfies Snapshot;
-      return storePanelLayout(db,panelId,composite,'Telas personalizadas',target,previous);
+      const versions = layoutVersions(composite.pages,page => incoming.pages.includes(page) ? incomingVersions : previousVersions);
+      return storePanelLayout(db,panelId,composite,'Telas personalizadas',target,previous,versions);
     }
     const merged = new Map((base?.pages ?? []).map(page => [page.id,page]));
     for (const page of incoming.pages) {
       if (!merged.has(page.id)) merged.set(page.id,page);
     }
     if (previous && base && merged.size === base.pages.length) {
-      if (incoming.pages.some(page => JSON.stringify(merged.get(page.id)) !== JSON.stringify(page))) {
+      if (incoming.pages.some(page => JSON.stringify(merged.get(page.id)) !== JSON.stringify(page)) ||
+          [...incomingVersions].some(([id,version]) => previousVersions.get(id) !== version)) {
         throw new HttpError(409,'conflict',
           'As páginas desta revisão já estão no painel. Clique em Atualizar páginas do perfil para aplicar as edições.',
           'assignment.mode');
@@ -268,7 +319,8 @@ export function assignRevision(db: DatabaseSync, panelId: string, profileId: str
       layoutMode:base ? base.layoutMode ?? 'replace' : 'append',
       pages:[...merged.values()],
     } satisfies Snapshot;
-    return storePanelLayout(db,panelId,composite,'Telas personalizadas',target,previous);
+    const versions = layoutVersions(composite.pages,page => incoming.pages.includes(page) ? incomingVersions : previousVersions);
+    return storePanelLayout(db,panelId,composite,'Telas personalizadas',target,previous,versions);
   });
 }
 
@@ -315,12 +367,13 @@ export function removePanelPage(db: DatabaseSync, panelId: string, pageId: strin
       ...base,profileId:'layout-'+panelId,revision:base.revision,
       layoutMode:base.layoutMode ?? 'replace',navigation,pages,
     } satisfies Snapshot;
-    return storePanelLayout(db,panelId,next,'Telas personalizadas',target,previous);
+    const previousVersions = decodeVersions(requireRevision(db,previous.profileId,previous.revision).action_versions);
+    return storePanelLayout(db,panelId,next,'Telas personalizadas',target,previous,layoutVersions(pages,() => previousVersions));
   });
 }
 
 function requireRevision(db: DatabaseSync, profileId: string, revision: number) {
-  const row = db.prepare('SELECT profile_id,revision,hash,bytes FROM revisions WHERE profile_id=? AND revision=?')
+  const row = db.prepare('SELECT profile_id,revision,hash,bytes,action_versions FROM revisions WHERE profile_id=? AND revision=?')
     .get(profileId,revision) as RevisionRow | undefined;
   if (!row) throw new HttpError(404,'not_found','Revisão publicada inexistente.');
   return row;

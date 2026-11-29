@@ -51,7 +51,7 @@ function editableUrl(request: Credentials) {
   return request.url;
 }
 
-function responsePrivacy(request: Credentials) {
+export function responsePrivacy(request: Credentials) {
   const headerNames = new Set(Object.keys(request.headers));
   const isPrivate = (key: string) => headerNames.has(key.toLowerCase()) || privateKey.test(normalizedKey(key));
   const secrets = secretValues(request);
@@ -92,7 +92,7 @@ function normalized(input: SourceInput): SourceConfig {
   return {name:name.trim(),enabled,intervalMs,ttlMs,timeoutMs,fields};
 }
 
-function readHeaders(input: NonNullable<SourceInput['headers']>) {
+export function readHeaders(input: NonNullable<SourceInput['headers']>) {
   const headers: Record<string,string> = Object.create(null);
   for (const { name, value } of input) {
     const key = name.toLowerCase();

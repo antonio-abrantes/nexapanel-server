@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ApiError, type AdminApi, type Device, type Draft, type DraftRecord, type HttpSource, type Page, type SnapshotRef, type WidgetKind } from './api';
+import { ApiError, type AdminApi, type Device, type Draft, type DraftRecord, type HttpSource, type Page, type RemoteAction, type SnapshotRef, type WidgetKind } from './api';
 import { limits, makePage, makeWidget, models, moveItem, navigationLabels, newId, snapshotProblem,
   supportsWidget, targetLimit, widgetCaption, widgetLabels, type Model } from './editor-model';
 import { PanelPreview } from './panel-preview';
@@ -50,9 +50,10 @@ function duplicatePage(page: Page): Page {
   } as Page['widgets'][number])) };
 }
 
-export function DraftEditor({ path, profileId, record, api, reload, targets, computers, sources, onPublished, onDirty }: {
+export function DraftEditor({ path, profileId, record, api, reload, targets, computers, sources, actions, onPublished, onDirty }: {
   path: string; profileId: string; record: DraftRecord; api: AdminApi; reload: () => void;
-  targets: Device[]; computers: Device[]; sources: HttpSource[]; onPublished: (revision: number) => void; onDirty: (dirty: boolean) => void;
+  targets: Device[]; computers: Device[]; sources: HttpSource[]; actions: RemoteAction[];
+  onPublished: (revision: number) => void; onDirty: (dirty: boolean) => void;
 }) {
   const [edit, setEdit] = useState<DraftRecord>();
   const [saved, setSaved] = useState<DraftRecord>();
@@ -74,7 +75,6 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
   const arc = targets.every(target => target.capabilities.progressArc === true);
   const check = snapshotProblem(draft, profileId, targets);
   const conflict = Boolean(edit && edit.editVersion !== current.editVersion);
-  const hasRemoteActions = draft.pages.some(entry => entry.widgets.some(widget => widget.actionId));
 
   const dirty = Boolean(edit);
   useEffect(() => {
@@ -145,7 +145,7 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
     }, 'Rascunho salvo.');
   }
   function publish() {
-    if (edit || check.error || hasRemoteActions) return;
+    if (edit || check.error) return;
     void action.perform(async () => {
       try {
         const published = await api.write<SnapshotRef>('POST', path + '/revisions', {}, '"' + current.editVersion + '"');
@@ -217,7 +217,7 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
           </div>
           <div className="editor-side-properties editor-fields">
             {item ? <>
-              <WidgetInspector key={item.id} {...{ item, computers, sources, arc }} pages={draft.pages}
+              <WidgetInspector key={item.id} {...{ item, computers, sources, actions, arc }} pages={draft.pages}
                 onChange={next => updatePage(previous => ({ ...previous,
                   widgets: previous.widgets.map(widget => widget.id === next.id ? next : widget),
                 }))} />
@@ -235,7 +235,6 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
         <NavigationFields {...{ draft }} onChange={navigation => update(previous => ({ ...previous, navigation }))} />
       </fieldset>
       {check.error && <p className="notice error" role="status">{check.error}</p>}
-      {hasRemoteActions && <p className="notice">Remova as ações remotas antigas para publicar este rascunho.</p>}
       <div className="actions editor-save">
         <button className="primary" disabled={!edit || conflict || Boolean(check.error) || action.busy}>Salvar rascunho</button>
         {edit && <button type="button" disabled={action.busy} onClick={() => {
@@ -244,7 +243,7 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
           setWidgetId('');
           reload();
         }}>{conflict ? 'Descartar e abrir versão mais recente' : 'Descartar alterações'}</button>}
-        <button type="button" onClick={publish} disabled={Boolean(edit) || Boolean(check.error) || hasRemoteActions || action.busy}>Publicar revisão</button>
+        <button type="button" onClick={publish} disabled={Boolean(edit) || Boolean(check.error) || action.busy}>Publicar revisão</button>
         <small>{totalWidgets}/{maxWidgets} widgets{check.bytes ? ' · ' + check.bytes.toLocaleString('pt-BR') + ' bytes' : ''}</small>
       </div>
     </form>

@@ -3,12 +3,13 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { assertWireLimits, catalog } from '../contracts/v1/constraints.mjs';
+import type { Actions } from './actions.ts';
 import { authenticate, bearer, type Session } from './auth.ts';
 import type { Clock, ClockMetrics } from './clock.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import { requireDevice, snapshotRef, type Kind } from './devices.ts';
 import { confirmApplied, isPanelLayout, readRevision, recordRejection, type SnapshotRef } from './profiles.ts';
-import { createAgentMetrics, metricSubscriptions, type LogicalBatch, type Metric, type Subscription } from './metrics.ts';
+import { createAgentMetrics, metricSubscriptions, switchMetric, switchSourcePrefix, type LogicalBatch, type Metric, type Subscription } from './metrics.ts';
 import type { Sources } from './sources.ts';
 import { createTransport, handshakeKey } from './ws-transport.ts';
 
@@ -21,6 +22,7 @@ type Connection = {
   received: number; sent: number; lastSeen: number; updated: number; heartbeat: number;
   maxBytes: number; snapshots: boolean; layoutModes: boolean; transport: ReturnType<typeof createTransport>;
   logicalLimit: number;
+  reference?: SnapshotRef;
   subscriptions: Map<string,Subscription[]>;
   sentMetrics: Map<string,{signature: string; metric: Metric}>;
 };
@@ -35,7 +37,7 @@ function rejectUpgrade(socket: Duplex, status: number) {
   socket.end('HTTP/1.1 '+status+' '+(names[status] ?? 'Service Unavailable')+'\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 }
 
-export function createLive(db: DatabaseSync, clock: Clock, sources: Sources) {
+export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, actions: Actions) {
   const connected = new Map<string, Connection>();
   const sockets = new Set<Connection>();
   const streams = new Map<ServerResponse, { request: IncomingMessage; session: Session }>();
@@ -98,6 +100,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources) {
   }
 
   function subscribe(connection: Connection, reference = snapshotRef(db,connection.id,'applied')) {
+    connection.reference = reference ? {profileId:String(reference.profileId),revision:Number(reference.revision),snapshotHash:String(reference.snapshotHash)} : undefined;
     connection.subscriptions = reference
       ? metricSubscriptions(readRevision(db,String(reference.profileId),Number(reference.revision))) : new Map();
     connection.sentMetrics.clear();
@@ -132,8 +135,9 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources) {
       for (const binding of bindings) {
         const id = JSON.stringify([sourceId,binding.metric,binding.hardwareId,binding.sensorId,binding.offset,binding.count]);
         const previous = connection.sentMetrics.get(id)?.metric;
-        const [reading] = binding.metric.startsWith('http.')
-          ? sources.read(sourceId,binding,now) : agentMetrics.read(sourceId,binding,now);
+        const [reading] = sourceId.startsWith(switchSourcePrefix) && binding.metric === switchMetric
+          ? actions.readState(connection.id,connection.reference,sourceId,now)
+          : binding.metric.startsWith('http.') ? sources.read(sourceId,binding,now) : agentMetrics.read(sourceId,binding,now);
         const metric = reading ?? (previous && {
           ...previous,value:null,quality:'unavailable' as const,reason:'unavailable',ttlMs:1000,
           receivedAt:new Date(now).toISOString(),
@@ -242,6 +246,20 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources) {
         break;
       case 'heartbeat.ack':
         break;
+      case 'action.request':
+      case 'action.confirm': {
+        if (!connection.snapshots) { send(connection,'error',{ code:'forbidden' }); break; }
+        let sent = '';
+        actions.handle(connection.id,connection.sessionId,message.payload,result => {
+          const signature = JSON.stringify([result.execution,result.confirmationId]);
+          if (signature !== sent && connected.get(connection.id) === connection) {
+            send(connection,'action.result',result);
+            sent = signature;
+          }
+          notify('execution.changed',{ id:result.executionId });
+        });
+        break;
+      }
       case 'snapshot.applied':
         if (connection.snapshots && confirmApplied(db,connection.id,message.payload)) {
           subscribe(connection,message.payload);
@@ -303,6 +321,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources) {
 
   const ticker = setInterval(() => {
     const now = Date.now();
+    if (actions.sweep(now)) notify('execution.changed',{});
     for (const connection of sockets) {
       if (now - connection.lastSeen >= (connection.welcomed ? offlineTimeoutMs : 5000)) {
         connection.transport.finish(1001);

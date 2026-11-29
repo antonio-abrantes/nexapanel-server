@@ -1,5 +1,7 @@
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
+import { createActions } from './actions.ts';
+import { createActionRegistry } from './action-registry.ts';
 import { readConfig } from './config.ts';
 import { hasAdministrator } from './auth.ts';
 import { openDatabase } from './database.ts';
@@ -15,9 +17,11 @@ async function run() {
   const { db,key } = openDatabase(config.dataDir,config.setupToken);
   const clock = createClock(db);
   const sources = createSources(db,key,policy);
-  const live = createLive(db,clock,sources);
+  const registry = createActionRegistry(db,key);
+  const actions = createActions(db,registry,policy);
+  const live = createLive(db,clock,sources,actions);
   const limit = rateLimit();
-  const handler = createHttp(config,db,live,limit,clock,sources);
+  const handler = createHttp(config,db,live,limit,clock,sources,registry,actions);
   const options = {requestTimeout:15000,headersTimeout:10000,keepAliveTimeout:3000,maxHeaderSize:8192};
   const server = config.tls
     ? createHttpsServer({...options,...config.tls,minVersion:'TLSv1.2'},handler)
@@ -42,6 +46,7 @@ async function run() {
     });
     clock.close();
     sources.close();
+    actions.close();
     live.close();
     server.closeIdleConnections();
     const hardStop = setTimeout(() => server.closeAllConnections(),5000);
@@ -58,6 +63,7 @@ async function run() {
     });
   } catch(error) {
     live.close();
+    actions.close();
     db.close();
     throw error;
   }

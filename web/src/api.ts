@@ -21,7 +21,7 @@ export type WidgetProps = {
   text: { text: string; align?: 'left' | 'center' | 'right' };
   metric: { label?: string; unit?: string; decimals?: number };
   progress: WidgetProps['metric'] & { variant?: 'bar' | 'arc'; min?: number; max?: number };
-  button: { label: string; icon?: string; targetPageId?: string };
+  button: { label: string; icon?: string; targetPageId?: string; actionSwitch?: true };
   status: { label?: string };
   media: { label?: string; controls?: string[] };
   clock: { format?: '24h' | '12h'; showDate?: boolean };
@@ -59,6 +59,30 @@ export type HttpSource = SourceSettings & {
   id: string; version: number; endpoint: string; hasHeaders: boolean; reading: SourceReading | null;
 };
 export const sourceMetricKey = (field: SourceField) => 'http.' + field.key;
+
+export type SwitchTarget = 'on' | 'off';
+export type RemoteAction = {
+  id: string; name: string; kind: 'webhook' | 'home_assistant'; version: number; enabled: boolean;
+  confirmationRequired: boolean; allowedPanelIds: string[]; timeoutMs: number; origin: string; method: string;
+  hasNotification: boolean;
+  mode: 'trigger' | 'switch';
+  switchState: {value: SwitchTarget; observedAt: string} | null;
+};
+export type SavedWebhook = {origin: string; method: string; hasHeaders: boolean; hasBody: boolean; resultTextPath?: string};
+export type ActionDetails = {
+  id: string; version: number;
+  config?: SavedWebhook | {url: string; text: string; agentId?: string; hasCredential: boolean};
+  switchConfig?: {url: string; entityId: string; hasCredential: boolean} |
+    {on: SavedWebhook; off: SavedWebhook; statePath: string; successPath?: string; onValue?: string; offValue?: string};
+  notification?: {url: string; deviceId?: string; hasCredential: boolean};
+};
+export type ActionExecution = {
+  executionId: string; actionId: string; panelId?: string; createdAt: string; origin: 'panel' | 'web';
+  actionName?: string;
+  targetState?: SwitchTarget;
+  execution: { status: string; code?: string; message?: string; observedState?: SwitchTarget };
+  feedback: { status: string; code?: string; reference?: string };
+};
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly requestId?: string,
@@ -108,3 +132,14 @@ export type AdminApi = {
   get: <T>(path: string, signal?: AbortSignal) => Promise<T>;
   write: <T>(method: string, path: string, body?: unknown, ifMatch?: string) => Promise<T>;
 };
+
+export async function loadDevices(api: AdminApi, path: string, signal: AbortSignal) {
+  const devices: Device[] = [];
+  let offset = 0;
+  for (;;) {
+    const result = await api.get<List<Device>>(path + '?limit=100&offset=' + offset, signal);
+    devices.push(...result.items);
+    offset += result.items.length;
+    if (result.items.length === 0 || offset >= result.total) return devices;
+  }
+}

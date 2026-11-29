@@ -13,6 +13,8 @@ export type Metric = {
   origin: { provider: string; scope: string; hardwareId?: string; sensorId?: string };
 };
 export type Binding = { sourceId: string; metric: string; hardwareId?: string; sensorId?: string };
+export const switchMetric = 'http.action_state';
+export const switchSourcePrefix = 'action-';
 export type Subscription = Binding & { offset?: number; count?: number };
 type Stored = { metric: Metric; expires: number; logical?: Map<number,LogicalItem> };
 

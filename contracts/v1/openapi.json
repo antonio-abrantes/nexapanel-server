@@ -2718,18 +2718,36 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "./nexapanel.schema.json#/$defs/AdminActionCreate"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/AdminActionSave"
+                  },
+                  {
+                    "oneOf": [
+                      {
+                        "required": [
+                          "config"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "switchConfig"
+                        ]
+                      }
+                    ]
+                  }
+                ]
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Ação cadastrada, com versão inicial",
+            "description": "Ação cadastrada",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "./nexapanel.schema.json#/$defs/ActionBinding"
+                  "$ref": "#/components/schemas/AdminActionView"
                 }
               }
             }
@@ -2790,6 +2808,39 @@
               "application/json": {
                 "schema": {
                   "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Listar ações",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-nexapanel-phase": "NP10",
+        "responses": {
+          "200": {
+            "description": "Ações cadastradas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminActionView"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -4190,6 +4241,298 @@
           }
         }
       }
+    },
+    "/api/v1/actions/{id}": {
+      "put": {
+        "summary": "Atualizar ação cadastrada",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "x-nexapanel-phase": "NP10",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminActionSave"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ação atualizada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminActionView"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Versão da ação mudou",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "Consultar configuração editável da ação",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-nexapanel-phase": "NP10",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Configuração editável",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminActionDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Excluir ação cadastrada",
+        "x-nexapanel-phase": "NP10",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ação excluída. Os registros de execução continuam disponíveis no histórico."
+          },
+          "400": {
+            "description": "Versão ausente ou inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ação inexistente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Versão da ação mudou",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/action-executions": {
+      "get": {
+        "summary": "Consultar histórico de ações",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-nexapanel-phase": "NP10",
+        "parameters": [
+          {
+            "name": "actionId",
+            "in": "query",
+            "description": "Filtra as execuções pela ação cadastrada.",
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Histórico paginado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminActionExecution"
+                      }
+                    },
+                    "offset": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4096
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "offset",
+                    "total"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{id}/test": {
+      "post": {
+        "summary": "Testar ação salva na administração",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "x-nexapanel-phase": "NP10",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminActionTest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Teste iniciado e registrado no histórico",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "executionId": {
+                      "$ref": "./nexapanel.schema.json#/$defs/Id"
+                    }
+                  },
+                  "required": [
+                    "executionId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5075,6 +5418,785 @@
           "hasHeaders",
           "reading",
           "url"
+        ],
+        "additionalProperties": false
+      },
+      "AdminActionSave": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "x-maxUtf8Bytes": 96
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "confirmationRequired": {
+                "type": "boolean"
+              },
+              "allowedPanelIds": {
+                "type": "array",
+                "items": {
+                  "$ref": "./nexapanel.schema.json#/$defs/Id"
+                },
+                "minItems": 0,
+                "maxItems": 100,
+                "uniqueItems": true
+              },
+              "timeoutMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 30000
+              },
+              "kind": {
+                "const": "home_assistant"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin",
+                    "writeOnly": true
+                  },
+                  "credential": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "writeOnly": true,
+                    "pattern": "^[!-~]+$"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "x-maxUtf8Bytes": 1024
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96
+                  }
+                },
+                "required": [
+                  "url",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "notification": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin",
+                        "writeOnly": true
+                      },
+                      "apiKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "writeOnly": true,
+                        "pattern": "^[!-~]+$"
+                      },
+                      "deviceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96
+                      }
+                    },
+                    "required": [
+                      "url"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "trigger",
+                  "switch"
+                ]
+              },
+              "switchConfig": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin",
+                    "writeOnly": true
+                  },
+                  "credential": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "writeOnly": true,
+                    "pattern": "^[!-~]+$"
+                  },
+                  "entityId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96,
+                    "pattern": "^(?:light|switch|fan|input_boolean)\\.[a-z0-9_]+$"
+                  }
+                },
+                "required": [
+                  "url",
+                  "entityId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "kind",
+              "name",
+              "enabled",
+              "confirmationRequired",
+              "allowedPanelIds",
+              "timeoutMs"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96,
+                "x-maxUtf8Bytes": 96
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "confirmationRequired": {
+                "type": "boolean"
+              },
+              "allowedPanelIds": {
+                "type": "array",
+                "items": {
+                  "$ref": "./nexapanel.schema.json#/$defs/Id"
+                },
+                "minItems": 0,
+                "maxItems": 100,
+                "uniqueItems": true
+              },
+              "timeoutMs": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 30000
+              },
+              "kind": {
+                "const": "webhook"
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin",
+                    "writeOnly": true
+                  },
+                  "method": {
+                    "enum": [
+                      "POST",
+                      "PUT",
+                      "PATCH",
+                      "DELETE",
+                      "GET"
+                    ]
+                  },
+                  "headers": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[A-Za-z0-9-]+$"
+                        },
+                        "value": {
+                          "type": "string",
+                          "maxLength": 2048,
+                          "pattern": "^[ -~]*$",
+                          "writeOnly": true
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "body": {
+                    "type": [
+                      "object",
+                      "array",
+                      "null"
+                    ],
+                    "x-maxUtf8Bytes": 16384,
+                    "writeOnly": true
+                  },
+                  "resultTextPath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "^[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*$"
+                  }
+                },
+                "required": [
+                  "method"
+                ],
+                "additionalProperties": false
+              },
+              "mode": {
+                "enum": [
+                  "trigger",
+                  "switch"
+                ]
+              },
+              "switchConfig": {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin",
+                        "writeOnly": true
+                      },
+                      "method": {
+                        "enum": [
+                          "POST",
+                          "PUT",
+                          "PATCH",
+                          "DELETE",
+                          "GET"
+                        ]
+                      },
+                      "headers": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[A-Za-z0-9-]+$"
+                            },
+                            "value": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "pattern": "^[ -~]*$",
+                              "writeOnly": true
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "body": {
+                        "type": [
+                          "object",
+                          "array",
+                          "null"
+                        ],
+                        "x-maxUtf8Bytes": 16384,
+                        "writeOnly": true
+                      }
+                    },
+                    "required": [
+                      "method"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "off": {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin",
+                        "writeOnly": true
+                      },
+                      "method": {
+                        "enum": [
+                          "POST",
+                          "PUT",
+                          "PATCH",
+                          "DELETE",
+                          "GET"
+                        ]
+                      },
+                      "headers": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^[A-Za-z0-9-]+$"
+                            },
+                            "value": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "pattern": "^[ -~]*$",
+                              "writeOnly": true
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "body": {
+                        "type": [
+                          "object",
+                          "array",
+                          "null"
+                        ],
+                        "x-maxUtf8Bytes": 16384,
+                        "writeOnly": true
+                      }
+                    },
+                    "required": [
+                      "method"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "statePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "^[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*$"
+                  },
+                  "successPath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "^[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*$"
+                  },
+                  "onValue": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "offValue": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "on",
+                  "off",
+                  "statePath"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "enabled",
+              "confirmationRequired",
+              "allowedPanelIds",
+              "timeoutMs",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "AdminActionView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "./nexapanel.schema.json#/$defs/Id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          },
+          "kind": {
+            "enum": [
+              "home_assistant",
+              "webhook"
+            ]
+          },
+          "version": {
+            "$ref": "./nexapanel.schema.json#/$defs/Revision"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "confirmationRequired": {
+            "type": "boolean"
+          },
+          "allowedPanelIds": {
+            "type": "array",
+            "items": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 30000
+          },
+          "origin": {
+            "type": "string",
+            "format": "uri"
+          },
+          "method": {
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "hasNotification": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "trigger",
+              "switch"
+            ]
+          },
+          "switchState": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "$ref": "./nexapanel.schema.json#/$defs/SwitchTarget"
+                  },
+                  "observedAt": {
+                    "$ref": "./nexapanel.schema.json#/$defs/Timestamp"
+                  }
+                },
+                "required": [
+                  "value",
+                  "observedAt"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "version",
+          "enabled",
+          "confirmationRequired",
+          "allowedPanelIds",
+          "timeoutMs",
+          "origin",
+          "method",
+          "hasNotification",
+          "mode",
+          "switchState"
+        ],
+        "additionalProperties": false
+      },
+      "AdminActionExecution": {
+        "type": "object",
+        "properties": {
+          "panelId": {
+            "$ref": "./nexapanel.schema.json#/$defs/Id"
+          },
+          "requestId": {
+            "$ref": "./nexapanel.schema.json#/$defs/Id"
+          },
+          "actionId": {
+            "$ref": "./nexapanel.schema.json#/$defs/Id"
+          },
+          "profileId": {
+            "$ref": "./nexapanel.schema.json#/$defs/Id"
+          },
+          "revision": {
+            "$ref": "./nexapanel.schema.json#/$defs/Revision"
+          },
+          "snapshotHash": {
+            "$ref": "./nexapanel.schema.json#/$defs/SHA256"
+          },
+          "executionId": {
+            "$ref": "./nexapanel.schema.json#/$defs/Id"
+          },
+          "createdAt": {
+            "$ref": "./nexapanel.schema.json#/$defs/Timestamp"
+          },
+          "execution": {
+            "$ref": "./nexapanel.schema.json#/$defs/ExecutionResult"
+          },
+          "feedback": {
+            "$ref": "./nexapanel.schema.json#/$defs/FeedbackResult"
+          },
+          "origin": {
+            "enum": [
+              "panel",
+              "web"
+            ]
+          },
+          "targetState": {
+            "$ref": "./nexapanel.schema.json#/$defs/SwitchTarget"
+          },
+          "actionName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "x-maxUtf8Bytes": 96,
+            "description": "Nome preservado para execuções anteriores à exclusão da ação."
+          }
+        },
+        "required": [
+          "requestId",
+          "actionId",
+          "executionId",
+          "createdAt",
+          "execution",
+          "feedback",
+          "origin"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "origin": {
+                  "const": "panel"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "profileId",
+                "revision",
+                "snapshotHash",
+                "panelId"
+              ]
+            }
+          }
+        ]
+      },
+      "AdminActionTest": {
+        "type": "object",
+        "properties": {
+          "targetState": {
+            "$ref": "./nexapanel.schema.json#/$defs/SwitchTarget"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "SavedWebhook": {
+        "type": "object",
+        "properties": {
+          "origin": {
+            "type": "string",
+            "format": "uri"
+          },
+          "method": {
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE",
+              "GET"
+            ]
+          },
+          "hasHeaders": {
+            "type": "boolean"
+          },
+          "hasBody": {
+            "type": "boolean"
+          },
+          "resultTextPath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "origin",
+          "method",
+          "hasHeaders",
+          "hasBody"
+        ],
+        "additionalProperties": false
+      },
+      "AdminActionDetails": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "./nexapanel.schema.json#/$defs/Id"
+          },
+          "version": {
+            "$ref": "./nexapanel.schema.json#/$defs/Revision"
+          },
+          "kind": {
+            "enum": [
+              "home_assistant",
+              "webhook"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "trigger",
+              "switch"
+            ]
+          },
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedWebhook"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "agentId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96
+                  },
+                  "hasCredential": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "url",
+                  "text",
+                  "hasCredential"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "switchConfig": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin"
+                  },
+                  "entityId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96
+                  },
+                  "hasCredential": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "url",
+                  "entityId",
+                  "hasCredential"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "on": {
+                    "$ref": "#/components/schemas/SavedWebhook"
+                  },
+                  "off": {
+                    "$ref": "#/components/schemas/SavedWebhook"
+                  },
+                  "statePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "^[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*$"
+                  },
+                  "successPath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160,
+                    "pattern": "^[A-Za-z0-9_-]+(?:[.][A-Za-z0-9_-]+)*$"
+                  },
+                  "onValue": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "offValue": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "on",
+                  "off",
+                  "statePath"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "notification": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "$ref": "./nexapanel.schema.json#/$defs/PrivateOrigin"
+              },
+              "deviceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 96
+              },
+              "hasCredential": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "url",
+              "hasCredential"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "kind",
+          "mode"
         ],
         "additionalProperties": false
       }

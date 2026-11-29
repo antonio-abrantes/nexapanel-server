@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { catalog } from '../../contracts/v1/layout.mjs';
-import { sourceMetricKey, type Binding, type Device, type HttpSource, type Page, type Rect, type Widget, type WidgetStyle } from './api';
+import { sourceMetricKey, type Binding, type Device, type HttpSource, type Page, type Rect, type RemoteAction, type Widget, type WidgetStyle } from './api';
 import { contentEnd, fitRect, icons, metrics, viewport, widgetLabels } from './editor-model';
 import { sourceQuality } from './sources';
 
@@ -123,10 +123,12 @@ function BindingFields({ item, computers, sources, onChange }: {
   </div>;
 }
 
-export function WidgetInspector({ item, pages, computers, sources, arc, onChange }: {
-  item: Widget; pages: Page[]; computers: Device[]; sources: HttpSource[]; arc: boolean; onChange: (next: Widget) => void;
+export function WidgetInspector({ item, pages, computers, sources, actions, arc, onChange }: {
+  item: Widget; pages: Page[]; computers: Device[]; sources: HttpSource[]; actions: RemoteAction[];
+  arc: boolean; onChange: (next: Widget) => void;
 }) {
   const { rect, style } = item;
+  const switchAction = actions.some(action => action.id === item.actionId && action.mode === 'switch');
   function move(key: keyof Rect, value: number) {
     onChange({ ...item, rect: fitRect({ ...rect, [key]: Math.round(value) }) });
   }
@@ -165,10 +167,22 @@ export function WidgetInspector({ item, pages, computers, sources, arc, onChange
             const targetPageId = event.target.value || undefined;
             onChange({ ...item, ...(targetPageId ? { actionId: undefined } : {}), props: { ...item.props, targetPageId } });
           }}>
-            <option value="">Sem ação</option>
+            <option value="">Sem atalho de página</option>
             {pages.map(page => <option key={page.id} value={page.id}>{page.title}</option>)}
           </select></label>
-          {!item.props.targetPageId && <small>Vincule uma página para criar um atalho. Ações remotas ainda estão indisponíveis.</small>}
+          <label>Ação remota<select value={item.actionId ?? ''} onChange={event => {
+            const actionId = event.target.value || undefined;
+            onChange({ ...item, actionId, props: { ...item.props, ...(actionId ? { targetPageId: undefined } : {}) } });
+          }}>
+            <option value="">Sem ação remota</option>
+            {item.actionId && !actions.some(action => action.id === item.actionId) &&
+              <option value={item.actionId} disabled>Ação indisponível</option>}
+            {actions.filter(action => action.enabled || action.id === item.actionId).map(action =>
+              <option key={action.id} value={action.id} disabled={!action.enabled}>
+                {action.name}{action.mode === 'switch' ? ' · ligar / desligar' : ''}{action.enabled ? '' : ' (desabilitada)'}
+              </option>)}
+          </select></label>
+          {switchAction && <small>O painel abre Ligar e Desligar e mostra o estado retornado pelo destino.</small>}
         </>}
         {(item.kind === 'metric' || item.kind === 'progress') && <div className="two-columns">
           <TextField label="Unidade" limit={24} value={item.props.unit ?? ''}
@@ -202,7 +216,7 @@ export function WidgetInspector({ item, pages, computers, sources, arc, onChange
   return <section className="editor-inspector editor-fields" aria-label="Propriedades do widget">
     <h4>{widgetLabels[item.kind]}</h4>
     {properties()}
-    {canBind(item) && <details><summary>Fonte de dados</summary>
+    {canBind(item) && !switchAction && <details><summary>Fonte de dados</summary>
       <BindingFields item={item} computers={computers} sources={sources} onChange={binding => onChange({ ...item, binding })} />
     </details>}
     <details open><summary>Posição e tamanho</summary>
