@@ -7,6 +7,15 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/main.ts",
     "backup": "node --env-file-if-exists=.env src/backup.ts",
-    "contract:verify": "node contracts/v1/distribute.mjs verify"
+    "contract:verify": "node contracts/v1/distribute.mjs verify",
+    "web:build": "tsc -p web/tsconfig.json && vite build --config web/vite.config.mjs"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "typescript": "5.9.3",
+    "vite": "8.3.0"
   }
 }

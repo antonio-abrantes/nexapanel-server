@@ -146,6 +146,8 @@ export function deviceView(db: DatabaseSync, row: Device, online: boolean) {
   return {
     id:row.id,kind:row.kind,name:row.name,state:row.revoked_at ? 'revoked' : online ? 'online' : 'offline',
     capabilities:row.capabilities ? JSON.parse(row.capabilities) : {},
+    appVersion:row.app_version,
+    lastSeenAt:row.last_seen === null ? null : utc(row.last_seen),
     desired:snapshotRef(db,row.id,'desired'),applied:snapshotRef(db,row.id,'applied'),
   };
 }

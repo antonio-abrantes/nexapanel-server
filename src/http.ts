@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { catalog, ContractViolation } from '../contracts/v1/constraints.mjs';
-import { authenticate, bearer, bootstrap, login, sameSecret, sessionCookie, sessionView, type Session } from './auth.ts';
+import { authenticate, bearer, bootstrap, hasAdministrator, login, sameSecret, sessionCookie, sessionView, type Session } from './auth.ts';
 import { loopback, type Config } from './config.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import {
@@ -12,8 +12,8 @@ import {
 } from './devices.ts';
 import type { Live } from './live.ts';
 import {
-  assignRevision, createProfile, listProfiles, listRevisions,
-  publishProfile, readAssignedSnapshot, readDraft, replaceDraft,
+  assignRevision, createProfile, deleteProfile, listProfiles, listRevisions,
+  publishProfile, readAssignedSnapshot, readDraft, readProfile, readRevision, renameProfile, replaceDraft,
 } from './profiles.ts';
 
 type Context = {
@@ -23,11 +23,17 @@ type Context = {
 type Route = { method: string; pattern: string; names: string[]; match: RegExp; access: string; handler: (context: Context) => void | Promise<void> };
 
 const appVersion = JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version;
-const assets = new Map([
-  ['/',{ data:readFileSync(new URL('./admin/index.html',import.meta.url)),type:'text/html; charset=utf-8' }],
-  ['/admin.js',{ data:readFileSync(new URL('./admin/admin.js',import.meta.url)),type:'text/javascript; charset=utf-8' }],
-  ['/admin.css',{ data:readFileSync(new URL('./admin/admin.css',import.meta.url)),type:'text/css; charset=utf-8' }],
+const webBuild = new URL('../web/dist/', import.meta.url);
+const assets = new Map<string, { data: Buffer; type: string }>([
+  ['/', { data: readFileSync(new URL('index.html', webBuild)), type: 'text/html; charset=utf-8' }],
+  ['/licenses.txt', { data: readFileSync(new URL('licenses.txt', webBuild)), type: 'text/plain; charset=utf-8' }],
 ]);
+const webAssets = new URL('assets/', webBuild);
+for (const entry of readdirSync(webAssets, { withFileTypes: true })) {
+  if (!entry.isFile() || !/^[\w-]+\.(?:js|css)$/.test(entry.name)) continue;
+  const type = entry.name.endsWith('.js') ? 'text/javascript' : 'text/css';
+  assets.set('/assets/' + entry.name, { data: readFileSync(new URL(entry.name, webAssets)), type: type + '; charset=utf-8' });
+}
 
 export function addressKey(request: IncomingMessage) {
   return (request.socket.remoteAddress ?? '').replace(/^::ffff:/,'');
@@ -153,6 +159,7 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
   route('GET','/api/v1/version','public',({response}) => respond(response,200,{
     protocolVersion:catalog.protocolVersion,schemaVersion:catalog.schemaVersion,catalogVersion:catalog.catalogVersion,appVersion,
   }));
+  route('GET','/api/v1/setup','local',({response}) => respond(response,200,{required:!hasAdministrator(db)}));
   route('POST','/api/v1/setup','entry',async context => {
     const data = await input(context,'AdminBootstrap');
     const user = await bootstrap(db,config.setupToken,data);
@@ -247,7 +254,21 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
   });
   route('POST','/api/v1/profiles','write',async context => {
     const {name} = await input(context,'Name');
-    respond(context.response,201,createProfile(db,name));
+    const profile = createProfile(db,name);
+    live.notify('profile.changed',{id:profile.id});
+    respond(context.response,201,profile);
+  });
+  route('GET','/api/v1/profiles/:id','admin',({response,params}) => respond(response,200,readProfile(db,params.id)));
+  route('PATCH','/api/v1/profiles/:id','write',async context => {
+    const {name} = await input(context,'Name');
+    const profile = renameProfile(db,context.params.id,name);
+    live.notify('profile.changed',{id:profile.id});
+    respond(context.response,200,profile);
+  });
+  route('DELETE','/api/v1/profiles/:id','write',({response,params}) => {
+    deleteProfile(db,params.id);
+    live.notify('profile.changed',{id:params.id});
+    respond(response,204);
   });
   route('GET','/api/v1/profiles/:id/draft','admin',({response,params}) => {
     const draft = readDraft(db,params.id);
@@ -269,6 +290,12 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
     const snapshot = publishProfile(db,context.params.id,context.request.headers['if-match']);
     live.notify('profile.published',snapshot);
     respond(context.response,201,snapshot);
+  });
+  route('GET','/api/v1/profiles/:id/revisions/:number','admin',({response,params}) => {
+    if (!/^[1-9][0-9]{0,9}$/.test(params.number)) throw new HttpError(400,'invalid_input','Número de revisão inválido.');
+    const revision = Number(params.number);
+    assertContract('Revision',revision);
+    respond(response,200,readRevision(db,params.id,revision));
   });
   route('PUT','/api/v1/panels/:id/assignment','write',async context => {
     const {profileId,revision} = await input(context,'Assignment');

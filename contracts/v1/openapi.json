@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "NexaPanel API V1",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Contrato de implementação. Cada operação indica a fase prevista. O campo x-message-schema identifica o envelope depois do upgrade WebSocket."
   },
   "paths": {
@@ -74,6 +74,52 @@
       }
     },
     "/api/v1/setup": {
+      "get": {
+        "summary": "Consultar se o primeiro administrador precisa ser criado",
+        "security": [],
+        "x-nexapanel-phase": "NP04",
+        "responses": {
+          "200": {
+            "description": "Estado da configuração inicial",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "required": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "required"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "summary": "Criar o primeiro administrador",
         "security": [],
@@ -2750,6 +2796,357 @@
           }
         }
       }
+    },
+    "/api/v1/profiles/{id}": {
+      "get": {
+        "summary": "Consultar perfil",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-nexapanel-phase": "NP04",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Perfil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Renomear perfil",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "x-nexapanel-phase": "NP04",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Perfil",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Name"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Excluir perfil e suas revisões sem vínculo com painéis",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "x-nexapanel-phase": "NP04",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Perfil excluído"
+          },
+          "400": {
+            "description": "Entrada inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Perfil desejado ou aplicado em um painel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/profiles/{id}/revisions/{number}": {
+      "get": {
+        "summary": "Consultar o conteúdo de uma revisão publicada",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-nexapanel-phase": "NP04",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Snapshot publicado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/Snapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2981,6 +3378,21 @@
                 "type": "null"
               }
             ]
+          },
+          "appVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [

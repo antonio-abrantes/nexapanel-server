@@ -14,8 +14,8 @@ const emptyDraft = {
   pages: [{ id:'home',title:'Início',widgets:[] }],
 };
 
-function requireProfile(db: DatabaseSync, id: string) {
-  const row = db.prepare('SELECT id,name FROM profiles WHERE id=?').get(id);
+export function readProfile(db: DatabaseSync, id: string) {
+  const row = db.prepare('SELECT id,name FROM profiles WHERE id=?').get(id) as { id: string; name: string } | undefined;
   if (!row) throw new HttpError(404,'not_found','Perfil inexistente.');
   return row;
 }
@@ -34,6 +34,23 @@ export function createProfile(db: DatabaseSync, name: string) {
     db.prepare('INSERT INTO profile_drafts VALUES (?,?,?,?)').run(id,1,JSON.stringify(emptyDraft),now);
   });
   return { id,name };
+}
+
+export function renameProfile(db: DatabaseSync, id: string, name: string) {
+  const result = db.prepare('UPDATE profiles SET name=? WHERE id=?').run(name,id);
+  if (!result.changes) throw new HttpError(404,'not_found','Perfil inexistente.');
+  return { id,name };
+}
+
+export function deleteProfile(db: DatabaseSync, id: string) {
+  transaction(db, () => {
+    readProfile(db,id);
+    const referenced = db.prepare('SELECT 1 FROM assignments WHERE profile_id=? UNION ALL SELECT 1 FROM applied_snapshots WHERE profile_id=? LIMIT 1').get(id,id);
+    if (referenced) throw new HttpError(409,'conflict','O perfil ainda é desejado ou aplicado em um painel.');
+    db.prepare('DELETE FROM revisions WHERE profile_id=?').run(id);
+    db.prepare('DELETE FROM profile_drafts WHERE profile_id=?').run(id);
+    db.prepare('DELETE FROM profiles WHERE id=?').run(id);
+  });
 }
 
 export function readDraft(db: DatabaseSync, id: string) {
@@ -83,7 +100,7 @@ export function publishProfile(db: DatabaseSync, id: string, tag: string | undef
 }
 
 export function listRevisions(db: DatabaseSync, id: string, offset: number, limit: number) {
-  requireProfile(db,id);
+  readProfile(db,id);
   const total = Number(db.prepare('SELECT count(*) AS n FROM revisions WHERE profile_id=?').get(id)?.n);
   const items = db.prepare('SELECT profile_id,revision,hash FROM revisions WHERE profile_id=? ORDER BY revision DESC LIMIT ? OFFSET ?')
     .all(id,limit,offset).map(row => ({profileId:row.profile_id,revision:row.revision,snapshotHash:row.hash}));
@@ -94,9 +111,7 @@ export function assignRevision(db: DatabaseSync, panelId: string, profileId: str
   return transaction(db, () => {
     const panel = findDevice(db,panelId,'panel');
     if (panel.revoked_at) throw new HttpError(409,'revoked','Painel revogado.');
-    const row = db.prepare('SELECT profile_id,revision,hash,bytes FROM revisions WHERE profile_id=? AND revision=?')
-      .get(profileId,revision) as RevisionRow | undefined;
-    if (!row) throw new HttpError(404,'not_found','Revisão publicada inexistente.');
+    const row = requireRevision(db,profileId,revision);
     const capabilities = panel.capabilities ? JSON.parse(panel.capabilities) : {};
     const limits = panel.limits_json ? JSON.parse(panel.limits_json) : {};
     if (capabilities.snapshots === false ||
@@ -115,6 +130,17 @@ export function assignRevision(db: DatabaseSync, panelId: string, profileId: str
       .run(panelId,profileId,revision,Date.now());
     return { profileId,revision,snapshotHash:row.hash };
   });
+}
+
+function requireRevision(db: DatabaseSync, profileId: string, revision: number) {
+  const row = db.prepare('SELECT profile_id,revision,hash,bytes FROM revisions WHERE profile_id=? AND revision=?')
+    .get(profileId,revision) as RevisionRow | undefined;
+  if (!row) throw new HttpError(404,'not_found','Revisão publicada inexistente.');
+  return row;
+}
+
+export function readRevision(db: DatabaseSync, profileId: string, revision: number) {
+  return JSON.parse(Buffer.from(requireRevision(db,profileId,revision).bytes).toString('utf8'));
 }
 
 export function readAssignedSnapshot(db: DatabaseSync, panelId: string) {
