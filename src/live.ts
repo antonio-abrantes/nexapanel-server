@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { assertWireLimits, catalog } from '../contracts/v1/constraints.mjs';
 import { authenticate, bearer, type Session } from './auth.ts';
+import type { Clock, ClockMetrics } from './clock.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import { requireDevice, snapshotRef, type Kind } from './devices.ts';
 import { confirmApplied, type SnapshotRef } from './profiles.ts';
@@ -29,7 +30,7 @@ function rejectUpgrade(socket: Duplex, status: number) {
   socket.end('HTTP/1.1 '+status+' '+(names[status] ?? 'Service Unavailable')+'\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
 }
 
-export function createLive(db: DatabaseSync) {
+export function createLive(db: DatabaseSync, clock: Clock) {
   const connected = new Map<string, Connection>();
   const sockets = new Set<Connection>();
   const streams = new Map<ServerResponse, { request: IncomingMessage; session: Session }>();
@@ -74,6 +75,20 @@ export function createLive(db: DatabaseSync) {
     if (!connection?.snapshots) return;
     const target = reference ?? snapshotRef(db,id,'desired');
     if (target) send(connection,'snapshot.available',target);
+  }
+
+  function sendClock(connection: Connection, metrics: ClockMetrics) {
+    if (!connection.snapshots) return;
+    if (connection.maxBytes >= 4096) send(connection,'metrics.update',metrics);
+    else for (let start = 0; start < metrics.values.length; start += 3) {
+      send(connection,'metrics.update',{ sourceId:metrics.sourceId,values:metrics.values.slice(start,start+3) });
+    }
+  }
+
+  function publishClock() {
+    const metrics = clock.metrics();
+    if (!metrics) return;
+    for (const connection of connected.values()) sendClock(connection,metrics);
   }
 
   function remove(connection: Connection) {
@@ -128,6 +143,8 @@ export function createLive(db: DatabaseSync) {
       if (previous) previous.transport.finish(1000);
       send(connection,'welcome',{ heartbeatIntervalMs:heartBeatIntervalMs,offlineTimeoutMs,maxMessageBytes:connection.maxBytes });
       notify('device.changed',{ id:connection.id,state:'online' });
+      const metrics = clock.metrics();
+      if (metrics) sendClock(connection,metrics);
       announce(connection.id);
       return;
     }
@@ -218,7 +235,7 @@ export function createLive(db: DatabaseSync) {
   ticker.unref();
 
   return {
-    upgrade,stream,announce,notify,revoke,
+    upgrade,stream,announce,notify,revoke,publishClock,
     online: (id: string) => connected.has(id),
     closeSession: (hash: string) => {
       for (const [response,state] of streams) if (state.session.hash === hash) closeEventStream(response);

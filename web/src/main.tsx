@@ -5,6 +5,7 @@ import { isUnauthorized, request, type AdminApi, type ApiVersion, type Session }
 import { Devices } from './devices';
 import { Pairings } from './pairings';
 import { Profiles } from './profiles';
+import { ClockSettings } from './clock-settings';
 import { ActionFeedback, ErrorNotice, Loading, StateBadge, useAction, useResource } from './shared';
 import './styles.css';
 
@@ -14,6 +15,7 @@ const sections = {
   computadores: { title: 'Computadores', description: 'Consulte os computadores pareados e as capacidades dos agentes.' },
   pareamento: { title: 'Pareamento', description: 'Aprove uma solicitação com o código exibido no próprio dispositivo.' },
   perfis: { title: 'Perfis', description: 'Gerencie os perfis e as revisões que podem ser atribuídas aos painéis.' },
+  configuracoes: { title: 'Configurações', description: 'Escolha a localização e o fuso horário usados na tela Relógio.' },
 } as const;
 type Section = keyof typeof sections;
 function currentSection(): Section {
@@ -177,6 +179,7 @@ function Admin({ session, onExpired, onLogout }: { session: Session; onExpired: 
           {section === 'computadores' && <Devices key="computers" kind="agent" {...{ api, refresh, reload }} />}
           {section === 'pareamento' && <Pairings {...{ api, refresh, reload }} />}
           {section === 'perfis' && <Profiles {...{ api, refresh, reload }} />}
+          {section === 'configuracoes' && <ClockSettings {...{ api, refresh }} />}
         </>}
       </main>
     </div>

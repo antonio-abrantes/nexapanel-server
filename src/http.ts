@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { catalog, ContractViolation } from '../contracts/v1/constraints.mjs';
 import { authenticate, bearer, bootstrap, hasAdministrator, login, sameSecret, sessionCookie, sessionView, type Session } from './auth.ts';
+import { searchClockLocations, type Clock } from './clock.ts';
 import { loopback, type Config } from './config.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import {
@@ -134,7 +135,7 @@ function matchEtag(header: string | undefined, current: string) {
   });
 }
 
-export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: ReturnType<typeof rateLimit>) {
+export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: ReturnType<typeof rateLimit>, clock: Clock) {
   const routes: Route[] = [];
 
   function route(method: string, pattern: string, access: string, handler: Route['handler']) {
@@ -177,6 +178,18 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
     live.closeSession(session!.hash);
     response.setHeader('Set-Cookie',sessionCookie('',Boolean(config.tls)));
     respond(response,204);
+  });
+
+  route('GET','/api/v1/settings/clock','admin',({response}) => {
+    respond(response,200,{settings:clock.settings()});
+  });
+  route('GET','/api/v1/settings/clock/locations','admin',async ({request,response,path,session}) => {
+    if (!allow('clock-location:'+session!.id+':'+addressKey(request),12)) rejectRate();
+    respond(response,200,{items:await searchClockLocations(path.searchParams.get('name') ?? '')});
+  });
+  route('PUT','/api/v1/settings/clock','write',async ({request,response}) => {
+    const settings = clock.save(await readJson(request,1024));
+    respond(response,200,{settings});
   });
 
   route('POST','/api/v1/pairings','pair-create',async context => {
