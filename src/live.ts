@@ -25,7 +25,7 @@ type Connection = {
   logicalLimit: number; computerMonitor?: boolean; computerTemperatures?: boolean; computerAverageTemperature?: boolean;
   computerThermalHeadroom?: boolean; computerTjMax?: boolean;
   computerControls?: boolean; commands: Set<string>; mediaSources: Map<string,Set<string>>;
-  sentCommandAccess: Map<string,string>;
+  sentCommandAccess: Map<string,{computerId: string | null; signature: string}>;
   reference?: SnapshotRef;
   subscriptions: Map<string,Subscription[]>;
   sentMetrics: Map<string,{signature: string; metric: Metric}>;
@@ -35,7 +35,7 @@ const { heartBeatIntervalMs, offlineTimeoutMs, wsMessageBytes } = catalog.limits
 const maxSockets = 64;
 const maxEventStreams = 16;
 
-function rejectUpgrade(socket: Duplex, status: number) {
+export function rejectUpgrade(socket: Duplex, status: number) {
   const names: Record<number,string> = {400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',429:'Too Many Requests',503:'Service Unavailable'};
   socket.on('error',() => socket.destroy());
   socket.end('HTTP/1.1 '+status+' '+(names[status] ?? 'Service Unavailable')+'\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -134,12 +134,16 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
     for (const sourceId of new Set([...panel.mediaSources.keys(),...panel.sentCommandAccess.keys()])) {
       const agent = commandTarget(panel,sourceId,now);
       const commands = agent ? commandsForSource(panel,sourceId,agent) : [];
-      const payload = {sourceId,computerId:commands.length && agent ? agent.id : null,commands};
-      const signature = JSON.stringify(payload);
-      if (signature !== panel.sentCommandAccess.get(sourceId)) send(panel,'command.access',payload);
-      if (panel.mediaSources.has(sourceId)) panel.sentCommandAccess.set(sourceId,signature);
-      else panel.sentCommandAccess.delete(sourceId);
+      sendCommandAccess(panel,sourceId,commands.length && agent ? agent.id : null,commands);
     }
+  }
+
+  function sendCommandAccess(panel: Connection, sourceId: string, computerId: string | null, commands: string[]) {
+    const payload = {sourceId,computerId,commands};
+    const signature = JSON.stringify(payload);
+    if (signature !== panel.sentCommandAccess.get(sourceId)?.signature && !send(panel,'command.access',payload)) return;
+    if (panel.mediaSources.has(sourceId)) panel.sentCommandAccess.set(sourceId,{computerId,signature});
+    else panel.sentCommandAccess.delete(sourceId);
   }
 
   function commandsForSource(panel: Connection, sourceId: string, agent: Connection) {
@@ -233,6 +237,13 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
 
   function remove(connection: Connection) {
     sockets.delete(connection);
+    if (connection.kind === 'agent' && connection.welcomed) {
+      for (const panel of connected.values()) {
+        for (const [sourceId,access] of panel.sentCommandAccess) {
+          if (access.computerId === connection.id) sendCommandAccess(panel,sourceId,null,[]);
+        }
+      }
+    }
     pcCommands.disconnect(connection.sessionId);
     if (connected.get(connection.id) === connection) {
       connected.delete(connection.id);
@@ -326,6 +337,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
         const request = message.payload as PcRequest;
         const agent = commandTarget(connection,request.sourceId,now);
         if (!agent || agent.id !== request.computerId ||
+          connection.sentCommandAccess.get(request.sourceId)?.computerId !== agent.id ||
           !commandsForSource(connection,request.sourceId,agent).includes(request.command)) {
           send(connection,'command.result',{requestId:request.requestId,command:request.command,status:'unavailable'});
           break;

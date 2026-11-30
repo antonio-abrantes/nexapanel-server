@@ -7,7 +7,7 @@ import { hasAdministrator } from './auth.ts';
 import { openDatabase } from './database.ts';
 import { createClock } from './clock.ts';
 import { allowedConnection, addressKey, createHttp, rateLimit } from './http.ts';
-import { createLive } from './live.ts';
+import { createLive, rejectUpgrade } from './live.ts';
 import { createDestinationPolicy } from './http-destination.ts';
 import { createSources } from './sources.ts';
 
@@ -28,11 +28,8 @@ async function run() {
     : createHttpServer(options,handler);
   server.maxConnections = 160;
   server.on('upgrade',(request,socket,head) => {
-    if (!allowedConnection(config,request) || !limit('upgrade:'+addressKey(request),60)) {
-      socket.once('error',() => socket.destroy());
-      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
-      return;
-    }
+    if (!allowedConnection(config,request)) return rejectUpgrade(socket,403);
+    if (!limit('upgrade:'+addressKey(request),60)) return rejectUpgrade(socket,429);
     live.upgrade(request,socket,head);
   });
 
