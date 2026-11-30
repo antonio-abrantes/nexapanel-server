@@ -1,7 +1,7 @@
 import bundle from '../../contracts/v1/nexapanel.schema.json';
 import { catalog, ContractViolation, snapshotBytes } from '../../contracts/v1/layout.mjs';
 import { contractIssue } from '../../src/schema';
-import type { Device, Draft, Page, Rect, Widget, WidgetFor, WidgetKind, WidgetProps, WidgetStyle } from './api';
+import type { AgentMetric, Binding, Device, Draft, Page, Rect, Widget, WidgetFor, WidgetKind, WidgetProps, WidgetStyle } from './api';
 
 export const { viewport, limits } = catalog;
 export const contentEnd = viewport.headerHeight + viewport.contentHeight;
@@ -19,6 +19,7 @@ export const metricLabels: Record<keyof typeof catalog.metrics, string> = {
   'disk.total.bytes': 'Capacidade do volume',
   'gpu.total.percent': 'Uso da GPU',
   'cpu.package.temperature.celsius': 'Temperatura do pacote da CPU',
+  'cpu.cores.average.temperature.celsius': 'Temperatura média dos núcleos da CPU',
   'gpu.temperature.celsius': 'Temperatura da GPU',
   'cpu.package.power.watts': 'Potência do pacote da CPU',
   'gpu.board.power.watts': 'Potência da placa de vídeo',
@@ -64,7 +65,12 @@ function slots(pages: Page[], count: number, home: boolean) {
   });
 }
 
-export function makePage(model: Model, pages: Page[], arc = true): Page {
+export function metricBinding(sourceId: string, metric: string, reading?: AgentMetric): Binding {
+  return {sourceId,metric,hardwareId:reading?.origin.hardwareId,sensorId:reading?.origin.sensorId};
+}
+
+export function makePage(model: Model, pages: Page[], arc = true,
+                         computer?: { id: string; readings: AgentMetric[] }): Page {
   let widgets: Widget[] = [];
   let title: string;
   switch (model) {
@@ -76,17 +82,38 @@ export function makePage(model: Model, pages: Page[], arc = true): Page {
       title = 'Automações';
       widgets = slots(pages, model === 'automation4' ? 4 : 6, false);
       break;
-    case 'computer':
-      title = 'Computador';
+    case 'computer': {
+      title = 'Monitor do PC';
+      const readings = computer?.readings ?? [];
+      const one = (key: string) => {
+        const candidates = readings.filter(item => item.key === key && item.quality === 'fresh');
+        return candidates.length === 1 ? candidates[0] : undefined;
+      };
+      const cpuKeys = ['cpu.total.percent','gpu.total.percent','memory.used.percent'];
+      const gpu = one(cpuKeys[1]);
+      const logical = one('cpu.logical.load');
+      const cpuTemperature = one('cpu.package.temperature.celsius') ?? one('cpu.cores.average.temperature.celsius');
+      const gpuTemperature = gpu
+        ? readings.find(item => item.key === 'gpu.temperature.celsius' && item.quality === 'fresh' &&
+          item.origin.hardwareId === gpu.origin.hardwareId)
+        : one('gpu.temperature.celsius');
+      const sensor = (reading?: AgentMetric) => computer && reading ? metricBinding(computer.id,reading.key,reading) : undefined;
       widgets = [
-        ...['CPU', 'GPU', 'RAM'].map((label, index) => widget('progress', 8 + index * 104, 28, 96, 76,
+        ...['CPU', 'GPU', 'RAM'].map((label, index) => ({...widget('progress', 8 + index * 104, 28, 96, 76,
           { label, variant: arc ? 'arc' : 'bar', unit: '%', min: 0, max: 100 },
-          { font: 'large', fg: ['#78DAFF', '#CCAAFF', '#79E8B8'][index] })),
-        widget('core_strip', 8, 108, 304, 32, { label: 'CPU lógica', offset: 0, count: 8 }),
-        widget('metric', 8, 144, 148, 48, { label: 'Temp. do pacote da CPU', unit: '°C', decimals: 1 }),
-        widget('metric', 164, 144, 148, 48, { label: 'Potência do pacote da CPU', unit: 'W', decimals: 1 }),
+          { font: 'large', fg: ['#78DAFF', '#CCAAFF', '#79E8B8'][index] }),
+          binding: computer && (index !== 1 || gpu) ? metricBinding(computer.id,cpuKeys[index],index === 1 ? gpu : undefined) : undefined,
+        })),
+        {...widget('core_strip', 8, 108, 304, 32, { label: 'CPU lógica', offset: 0, count: Math.min(logical?.logicalCount ?? 8,32) }),
+          binding: computer ? metricBinding(computer.id,'cpu.logical.load') : undefined},
+        {...widget('metric', 8, 144, 148, 48, {
+          label: cpuTemperature?.key === 'cpu.cores.average.temperature.celsius' ? 'Temp. média CPU' : 'Temperatura CPU',
+          unit: '°C', decimals: 1,
+        }, { fg: '#FFE36E' }), binding:sensor(cpuTemperature)},
+        {...widget('metric', 164, 144, 148, 48, { label: 'Temperatura GPU', unit: '°C', decimals: 1 }), binding:sensor(gpuTemperature)},
       ];
       break;
+    }
     case 'media':
       title = 'Mídia';
       widgets = [widget('media', 8, 32, 304, 62, { label: 'Player' })];

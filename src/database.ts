@@ -61,6 +61,17 @@ const migrations = [
     version: 9,
     sql: "ALTER TABLE action_executions ADD COLUMN action_name TEXT;",
   },
+  {
+    version: 10,
+    sql: "CREATE TABLE agent_permissions (computer_id TEXT PRIMARY KEY REFERENCES devices(id), metrics_enabled INTEGER NOT NULL);" +
+      "CREATE TABLE agent_panel_permissions (computer_id TEXT NOT NULL REFERENCES agent_permissions(computer_id) ON DELETE CASCADE, " +
+      "panel_id TEXT NOT NULL REFERENCES devices(id), PRIMARY KEY(computer_id,panel_id));",
+  },
+  {
+    version: 11,
+    sql: "CREATE TABLE panel_computers (panel_id TEXT PRIMARY KEY REFERENCES devices(id), " +
+      "computer_id TEXT REFERENCES devices(id));",
+  },
 ];
 
 export function transaction<T>(db: DatabaseSync, work: () => T): T {

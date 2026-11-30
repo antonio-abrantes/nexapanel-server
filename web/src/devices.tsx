@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { ApiError, entityPath, listPath, type AdminApi, type AssignmentMode, type Device, type List, type Page, type Profile, type Published, type SnapshotRef } from './api';
+import { ApiError, agentInventoryPath, entityPath, listPath, loadDevices, type AdminApi, type AgentInventory, type AgentPermissions, type AssignmentMode, type Device, type List, type Page, type Profile, type Published, type SnapshotRef } from './api';
+import { metricLabels } from './editor-model';
 import { ActionFeedback, Empty, ErrorNotice, formatDate, Loading, Pager, StateBadge, useAction, useResource } from './shared';
 import { applyRevision, AssignmentModeField, PanelLayoutStatus, assignmentCopy } from './panel-assignment';
 
@@ -11,6 +12,10 @@ const deviceStates = {
 const capabilityNames: Record<string, string> = {
   display: 'Tela', touch: 'Toque', snapshots: 'Snapshots', progressArc: 'Medidores em arco',
   schemaVersions: 'Versões de esquema', catalogVersions: 'Versões de catálogo', layoutModes: 'Adicionar e restaurar telas',
+  logicalCpu: 'Processadores lógicos', gpu: 'GPU', temperature: 'Temperatura', power: 'Potência',
+  computerMonitor: 'Monitor nativo do computador',
+  computerTemperatures: 'Temperaturas de CPU e GPU',
+  computerAverageTemperature: 'Temperatura média dos núcleos',
 };
 type Props = { api: AdminApi; refresh: number; reload: () => void };
 
@@ -138,6 +143,93 @@ function PanelPages({ device, path, api, reload }: Pick<Props, 'api' | 'reload'>
   </div>;
 }
 
+function PanelComputer({ device, path, api, refresh, reload }: Props & { device: Device; path: string }) {
+  const primary = useResource<{computerId: string | null}>(api, path + '/computer', refresh);
+  const computers = useResource<Device[]>(api, '/computers', refresh, loadDevices);
+  const [draft, setDraft] = useState<string>();
+  const action = useAction();
+  const selected = draft ?? primary.value?.computerId ?? '';
+  const active = computers.value?.filter(item => item.state !== 'revoked') ?? [];
+  return <form className="stack" onSubmit={event => {
+    event.preventDefault();
+    void action.perform(async () => {
+      await api.write('PUT',path + '/computer',{computerId:selected || null});
+      setDraft(undefined);
+      reload();
+    },'Computador selecionado.');
+  }}>
+    <h3>Tela Computador</h3>
+    <ActionFeedback action={action} />
+    <ErrorNotice error={primary.error ?? computers.error} />
+    {device.capabilities.computerMonitor !== true && <small>Atualize o firmware do ESP para ativar as leituras na tela de fábrica.</small>}
+    <label>Computador monitorado
+      <select value={selected} onChange={event => setDraft(event.target.value)} disabled={!primary.value || action.busy}>
+        <option value="">Nenhum</option>
+        {selected && !active.some(item => item.id === selected) && <option value={selected} disabled>Computador indisponível</option>}
+        {active.map(item => <option key={item.id} value={item.id}>{item.name}{item.state === 'offline' ? ' · Offline' : ''}</option>)}
+      </select>
+    </label>
+    {active.length === 0 && computers.value && <small>Conecte o agente e aprove o pedido em <a href="#pareamento">Pareamento</a>.</small>}
+    <button disabled={action.busy || !primary.value || (selected
+      ? !active.some(item => item.id === selected) : draft === undefined)}>Salvar computador</button>
+  </form>;
+}
+
+function ComputerMetrics({ device, path, api, refresh, reload }: Props & { device: Device; path: string }) {
+  const permissions = useResource<AgentPermissions>(api, path + '/permissions', refresh);
+  const panels = useResource<Device[]>(api, '/panels', refresh, loadDevices);
+  const inventory = useResource<AgentInventory>(api, agentInventoryPath(device.id), refresh);
+  const [draft, setDraft] = useState<AgentPermissions>();
+  const action = useAction();
+  const current = draft ?? permissions.value;
+  const candidates = panels.value?.filter(entry => entry.state !== 'revoked');
+  const visible = inventory.value?.items ?? [];
+  return <div className="detail-section stack">
+    <h3>Métricas do computador</h3>
+    <ErrorNotice error={permissions.error ?? panels.error ?? inventory.error} />
+    <ActionFeedback action={action} />
+    {!current && permissions.pending && <Loading />}
+    {current && <form className="stack" onSubmit={event => {
+      event.preventDefault();
+      if (!draft) return;
+      void action.perform(async () => {
+        await api.write<AgentPermissions>('PUT', path + '/permissions', draft);
+        setDraft(undefined);
+        reload();
+      }, 'Permissões salvas.');
+    }}>
+      <label className="editor-check"><input type="checkbox" checked={current.metricsEnabled} disabled={action.busy}
+        onChange={event => setDraft({ ...current, metricsEnabled: event.target.checked })} /> Receber métricas no servidor</label>
+      <fieldset disabled={!current.metricsEnabled || action.busy}>
+        <legend>Painéis autorizados a receber métricas</legend>
+        {candidates?.map(panel => <label key={panel.id} className="editor-check">
+          <input type="checkbox" checked={current.allowedPanels.includes(panel.id)} onChange={event => setDraft({
+            ...current, allowedPanels: event.target.checked ? [...current.allowedPanels, panel.id] :
+              current.allowedPanels.filter(id => id !== panel.id),
+          })} /> {panel.name}
+        </label>)}
+        {candidates?.length === 0 && <small>Nenhum painel ativo.</small>}
+      </fieldset>
+      <button type="submit" disabled={action.busy || !draft || (draft.metricsEnabled === permissions.value?.metricsEnabled &&
+        draft.allowedPanels.length === permissions.value?.allowedPanels.length &&
+        draft.allowedPanels.every(id => permissions.value?.allowedPanels.includes(id)))}>Salvar permissões</button>
+    </form>}
+    {permissions.value?.metricsEnabled && permissions.value.allowedPanels.length > 0 && <p className="muted">
+      Escolha o PC da tela de fábrica em <a href="#paineis">Painéis → Tela Computador</a>.
+    </p>}
+    <h4>Métricas anunciadas</h4>
+    {visible.length ? <ul className="rows">
+      {visible.map(({key, origin, quality, logicalCount, physicalCores}) => <li key={JSON.stringify([key,origin.hardwareId,origin.sensorId])}>
+        {metricLabels[key as keyof typeof metricLabels] ?? key}
+        <small> {[origin.provider, origin.hardwareId, origin.sensorId,
+          logicalCount && logicalCount + ' lógicos', physicalCores && physicalCores + ' físicos',
+          quality === 'unavailable' ? 'Indisponível' : quality === 'stale' ? 'Leitura vencida' : ''].filter(Boolean).join(' · ')}</small>
+      </li>)}
+    </ul> : <p className="muted">{permissions.value?.metricsEnabled === false ? 'Coleta desabilitada.' :
+      device.state === 'offline' ? 'As fontes serão mostradas quando o agente se conectar.' : 'Aguardando as primeiras leituras.'}</p>}
+  </div>;
+}
+
 function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: string; onClose: () => void }) {
   const { value: device, pending, error } = useResource<Device>(api, path, refresh);
   const action = useAction();
@@ -168,8 +260,10 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
           : <dl className="details">{Object.entries(device.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) =>
             <div key={name}><dt>{capabilityNames[name] ?? name}</dt><dd>{capabilityValue(value)}</dd></div>)}</dl>}
       </div>
+      {device.kind === 'agent' && device.state !== 'revoked' && <ComputerMetrics key={device.id} {...{device,path,api,refresh,reload}} />}
       {device.kind === 'panel' && <div className="detail-section stack">
         <h3>Configuração do painel</h3>
+        {device.state !== 'revoked' && device.capabilities.snapshots === true && <PanelComputer {...{device,path,api,refresh,reload}} />}
         <PanelLayoutStatus {...{ device, api, refresh }} />
         {device.capabilities.snapshots === true && <PanelPages {...{ device, path, api, reload }} />}
         {device.state !== 'revoked' && (device.capabilities.snapshots === true ? <AssignRevision {...{ device, path, api, refresh, reload }} />

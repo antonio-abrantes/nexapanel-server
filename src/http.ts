@@ -11,7 +11,8 @@ import { loopback, type Config } from './config.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import {
   createPairing, decidePairing, deviceView, exchangePairing, findDevice,
-  getPairingStatus, listPairings, requireDevice, revokeDevice, snapshotRef, type Kind,
+  getPairingStatus, listPairings, panelComputer, readAgentPermissions, requireDevice, revokeDevice, selectPanelComputer,
+  snapshotRef, updateAgentPermissions, type Kind,
 } from './devices.ts';
 import type { Live } from './live.ts';
 import type { Sources } from './sources.ts';
@@ -30,6 +31,7 @@ const appVersion = JSON.parse(readFileSync(new URL('../package.json',import.meta
 const webBuild = new URL('../web/dist/', import.meta.url);
 const assets = new Map<string, { data: Buffer; type: string }>([
   ['/', { data: readFileSync(new URL('index.html', webBuild)), type: 'text/html; charset=utf-8' }],
+  ['/nexapanel.png', { data: readFileSync(new URL('nexapanel.png', webBuild)), type: 'image/png' }],
   ['/licenses.txt', { data: readFileSync(new URL('licenses.txt', webBuild)), type: 'text/plain; charset=utf-8' }],
 ]);
 const webAssets = new URL('assets/', webBuild);
@@ -302,6 +304,31 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
       respond(context.response,200,result);
     });
   }
+
+  route('GET','/api/v1/computers/:id/permissions','admin',({response,params}) => {
+    findDevice(db,params.id,'agent');
+    respond(response,200,readAgentPermissions(db,params.id));
+  });
+  route('PUT','/api/v1/computers/:id/permissions','write',async context => {
+    const permissions = updateAgentPermissions(db,context.params.id,await input(context,'AgentPermissions',8192));
+    if (!permissions.metricsEnabled) live.clearAgentMetrics(context.params.id);
+    live.notify('device.changed',{id:context.params.id});
+    respond(context.response,200,permissions);
+  });
+  route('GET','/api/v1/computers/:id/metrics','admin',({response,params}) => {
+    findDevice(db,params.id,'agent');
+    respond(response,200,{items:live.agentInventory(params.id)});
+  });
+  route('GET','/api/v1/panels/:id/computer','admin',({response,params}) => {
+    findDevice(db,params.id,'panel');
+    respond(response,200,{computerId:panelComputer(db,params.id)});
+  });
+  route('PUT','/api/v1/panels/:id/computer','write',async context => {
+    const {computerId} = await input(context,'PanelComputer');
+    selectPanelComputer(db,context.params.id,computerId);
+    live.notify('device.changed',{id:context.params.id});
+    respond(context.response,200,{computerId});
+  });
 
   for (const [namespace,kind] of [['panels','panel'],['computers','agent']] as [string,Kind][]) {
     const base = '/api/v1/'+namespace;

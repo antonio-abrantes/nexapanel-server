@@ -7,9 +7,9 @@ import type { Actions } from './actions.ts';
 import { authenticate, bearer, type Session } from './auth.ts';
 import type { Clock, ClockMetrics } from './clock.ts';
 import { assertContract, HttpError } from './contracts.ts';
-import { requireDevice, snapshotRef, type Kind } from './devices.ts';
+import { agentMetricsEnabled, panelComputer, requireDevice, snapshotRef, type Kind } from './devices.ts';
 import { confirmApplied, isPanelLayout, readRevision, recordRejection, type SnapshotRef } from './profiles.ts';
-import { createAgentMetrics, metricSubscriptions, switchMetric, switchSourcePrefix, type LogicalBatch, type Metric, type Subscription } from './metrics.ts';
+import { createAgentMetrics, metricSubscriptions, panelComputerSource, switchMetric, switchSourcePrefix, type LogicalBatch, type Metric, type Subscription } from './metrics.ts';
 import type { Sources } from './sources.ts';
 import { createTransport, handshakeKey } from './ws-transport.ts';
 
@@ -21,7 +21,8 @@ type Connection = {
   id: string; deviceId: string; kind: Kind; sessionId: string; welcomed: boolean;
   received: number; sent: number; lastSeen: number; updated: number; heartbeat: number;
   maxBytes: number; snapshots: boolean; layoutModes: boolean; transport: ReturnType<typeof createTransport>;
-  logicalLimit: number;
+  logicalLimit: number; computerMonitor?: boolean; computerTemperatures?: boolean; computerAverageTemperature?: boolean;
+  computerThermalHeadroom?: boolean; computerTjMax?: boolean;
   reference?: SnapshotRef;
   subscriptions: Map<string,Subscription[]>;
   sentMetrics: Map<string,{signature: string; metric: Metric}>;
@@ -121,7 +122,20 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
 
   function publishMetrics(connection: Connection, now: number) {
     const limit = Math.min(catalog.limits.metricsMessageBytes,connection.maxBytes) - 256;
-    for (const [sourceId,bindings] of connection.subscriptions) {
+    const permitted = new Set(db.prepare(
+      'SELECT p.computer_id FROM agent_panel_permissions p JOIN agent_permissions a USING(computer_id) WHERE p.panel_id=? AND a.metrics_enabled=1',
+    ).all(connection.id).map(row => row.computer_id));
+    const computerId = connection.computerMonitor ? panelComputer(db,connection.id) : null;
+    const monitor = connection.computerMonitor
+      ? new Map(agentMetrics.monitor(
+        computerId && permitted.has(computerId) ? computerId : undefined,now,
+        connection.computerTemperatures,connection.computerAverageTemperature,connection.computerThermalHeadroom,connection.computerTjMax)
+        .map(value => [value.key,value]))
+      : undefined;
+    const subscriptions = new Map(connection.subscriptions);
+    subscriptions.delete(panelComputerSource);
+    if (monitor) subscriptions.set(panelComputerSource,[...monitor.keys()].map(metric => ({sourceId:panelComputerSource,metric})));
+    for (const [sourceId,bindings] of subscriptions) {
       let values: Metric[] = [];
       let pending: [string,{signature: string; metric: Metric}][] = [];
       function flush() {
@@ -135,9 +149,11 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       for (const binding of bindings) {
         const id = JSON.stringify([sourceId,binding.metric,binding.hardwareId,binding.sensorId,binding.offset,binding.count]);
         const previous = connection.sentMetrics.get(id)?.metric;
-        const [reading] = sourceId.startsWith(switchSourcePrefix) && binding.metric === switchMetric
+        const [reading] = sourceId === panelComputerSource ? [monitor?.get(binding.metric)]
+          : sourceId.startsWith(switchSourcePrefix) && binding.metric === switchMetric
           ? actions.readState(connection.id,connection.reference,sourceId,now)
-          : binding.metric.startsWith('http.') ? sources.read(sourceId,binding,now) : agentMetrics.read(sourceId,binding,now);
+          : binding.metric.startsWith('http.') ? sources.read(sourceId,binding,now)
+          : agentMetrics.read(sourceId,binding,now,permitted.has(sourceId));
         const metric = reading ?? (previous && {
           ...previous,value:null,quality:'unavailable' as const,reason:'unavailable',ttlMs:1000,
           receivedAt:new Date(now).toISOString(),
@@ -210,6 +226,11 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       connection.maxBytes = Math.min(wsMessageBytes,payload.limits.maxMessageBytes);
       connection.logicalLimit = payload.limits.maxLogicalProcessors ?? catalog.limits.logicalProcessors;
       connection.snapshots = connection.kind === 'panel' && payload.capabilities.snapshots === true;
+      connection.computerMonitor = connection.snapshots && payload.capabilities.computerMonitor === true;
+      connection.computerTemperatures = payload.capabilities.computerTemperatures === true;
+      connection.computerAverageTemperature = connection.computerTemperatures && payload.capabilities.computerAverageTemperature === true;
+      connection.computerThermalHeadroom = connection.computerTemperatures && payload.capabilities.computerThermalHeadroom === true;
+      connection.computerTjMax = connection.computerTemperatures && payload.capabilities.computerTjMax === true;
       connection.layoutModes = connection.snapshots && payload.capabilities.layoutModes === true;
       connection.received = message.sequence;
       connection.lastSeen = connection.updated = connection.heartbeat = now;
@@ -220,7 +241,8 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       if (connection.kind === 'agent') agentMetrics.connect(connection.id);
       if (connection.snapshots) subscribe(connection);
       if (previous) previous.transport.finish(1000);
-      send(connection,'welcome',{ heartbeatIntervalMs:heartBeatIntervalMs,offlineTimeoutMs,maxMessageBytes:connection.maxBytes });
+      send(connection,'welcome',{ heartbeatIntervalMs:heartBeatIntervalMs,offlineTimeoutMs,maxMessageBytes:connection.maxBytes,
+        ...(connection.kind === 'agent' ? { cpuThermalMetrics:true,cpuTjMax:true } : {}) });
       notify('device.changed',{ id:connection.id,state:'online' });
       const metrics = clock.metrics();
       if (metrics) sendClock(connection,metrics);
@@ -268,7 +290,16 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
         break;
       case 'metrics.update':
         if (connection.kind !== 'agent') { send(connection,'error',{ code:'forbidden' }); break; }
-        try { agentMetrics.ingest(connection.id,message.payload,connection.logicalLimit,now); }
+        if (!agentMetricsEnabled(db,connection.id)) break;
+        if (message.payload.sourceId !== undefined && message.payload.sourceId !== connection.id) {
+          send(connection,'error',{ code:'forbidden' });
+          break;
+        }
+        try {
+          if (agentMetrics.ingest(connection.id,message.payload,connection.logicalLimit,now)) {
+            notify('device.changed',{id:connection.id});
+          }
+        }
         catch { send(connection,'error',{ code:'invalid_input' }); }
         break;
       case 'snapshot.rejected':
@@ -342,6 +373,10 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
 
   return {
     upgrade,stream,announce,notify,revoke,publishClock,
+    agentInventory: (id: string) => agentMetrics.inventory(id,Date.now()),
+    clearAgentMetrics: (id: string) => {
+      if (connected.get(id)?.kind === 'agent') agentMetrics.connect(id);
+    },
     online: (id: string) => connected.has(id),
     closeSession: (hash: string) => {
       for (const [response,state] of streams) if (state.session.hash === hash) closeEventStream(response);

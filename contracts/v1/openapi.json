@@ -1620,6 +1620,254 @@
         }
       }
     },
+    "/api/v1/computers/{id}/permissions": {
+      "get": {
+        "summary": "Consultar permissões de métricas",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-nexapanel-phase": "NP11",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permissões do computador",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPermissions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Salvar permissões de métricas",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "x-nexapanel-phase": "NP11",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permissões do computador",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPermissions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Computador revogado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPermissions"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/computers/{id}/metrics": {
+      "get": {
+        "summary": "Consultar as métricas anunciadas pelo agente",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-nexapanel-phase": "NP11",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Inventário das métricas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentInventory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/profiles": {
       "get": {
         "summary": "Listar perfis",
@@ -4533,6 +4781,181 @@
           }
         }
       }
+    },
+    "/api/v1/panels/{id}/computer": {
+      "get": {
+        "summary": "Consultar o PC da tela Computador",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "x-nexapanel-phase": "NP11",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Computador selecionado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PanelComputer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Selecionar e autorizar o PC da tela Computador",
+        "security": [
+          {
+            "adminSession": [],
+            "csrf": []
+          }
+        ],
+        "x-nexapanel-phase": "NP11",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Computador selecionado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PanelComputer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Entrada inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autenticação necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permissão insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Recurso não encontrado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Computador ou painel indisponível",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de requisições",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./nexapanel.schema.json#/$defs/HttpError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PanelComputer"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6199,6 +6622,120 @@
           "mode"
         ],
         "additionalProperties": false
+      },
+      "AgentPermissions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metricsEnabled",
+          "allowedPanels"
+        ],
+        "properties": {
+          "metricsEnabled": {
+            "type": "boolean"
+          },
+          "allowedPanels": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 128,
+            "items": {
+              "$ref": "./nexapanel.schema.json#/$defs/Id"
+            }
+          }
+        }
+      },
+      "AgentInventory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "type",
+                "unit",
+                "quality",
+                "origin"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "quality": {
+                  "enum": [
+                    "fresh",
+                    "stale",
+                    "unavailable"
+                  ]
+                },
+                "origin": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "provider",
+                    "scope"
+                  ],
+                  "properties": {
+                    "provider": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "hardwareId": {
+                      "$ref": "./nexapanel.schema.json#/$defs/Id"
+                    },
+                    "sensorId": {
+                      "$ref": "./nexapanel.schema.json#/$defs/Id"
+                    }
+                  }
+                },
+                "logicalCount": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 256
+                },
+                "physicalCores": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 256
+                }
+              }
+            }
+          }
+        }
+      },
+      "PanelComputer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "computerId"
+        ],
+        "properties": {
+          "computerId": {
+            "anyOf": [
+              {
+                "$ref": "./nexapanel.schema.json#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       }
     }
   }

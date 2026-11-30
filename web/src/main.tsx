@@ -22,6 +22,8 @@ const sections = {
   configuracoes: { title: 'Configurações', description: 'Escolha a localização e o fuso horário usados na tela Relógio.' },
 } as const;
 type Section = keyof typeof sections;
+const brand = <><img src="./nexapanel.png" alt="" width={30} height={30} /><span>Nexa<span>Panel</span></span></>;
+
 function currentSection(): Section {
   const hash = window.location.hash.slice(1);
   return Object.hasOwn(sections, hash) ? hash as Section : 'paineis';
@@ -46,7 +48,7 @@ function AuthForm({ setup, note, onLogin, onSetup }: {
   }
   return <div className="auth-layout">
     <section className="auth-card">
-      <div className="brand">Nexa<span>Panel</span></div>
+      <div className="brand">{brand}</div>
       <h1>{setup ? 'Configuração inicial' : 'Entrar'}</h1>
       <p className="intro">{setup ? 'Crie a primeira conta de administração.' : 'Acesse a administração do NexaPanel.'}</p>
       {note && <p className="notice" role="status">{note}</p>}
@@ -146,7 +148,7 @@ function Admin({ session, onExpired, onLogout }: { session: Session; onExpired: 
       document.getElementById('conteudo')?.focus();
     }}>Pular para o conteúdo</a>
     <aside className="sidebar">
-      <a className="brand" href="#paineis">Nexa<span>Panel</span></a>
+      <a className="brand" href="#paineis">{brand}</a>
       <nav aria-label="Administração">
         {Object.entries(sections).map(([key, item]) =>
           <a key={key} href={'#' + key} aria-current={section === key ? 'page' : undefined}>{item.title}</a>)}

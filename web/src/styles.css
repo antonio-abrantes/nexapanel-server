@@ -48,8 +48,8 @@ dt, .muted { color: var(--muted); }
 .space-between { justify-content: space-between; }
 .intro { color: var(--muted); margin-top: .55rem; }
 .two-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }
-.brand { color: #edf2ef; font-size: 1.55rem; font-weight: 790; letter-spacing: -.06em; text-decoration: none; }
-.brand span { color: var(--accent); }
+.brand { display: flex; align-items: center; gap: .45rem; color: #edf2ef; font-size: 1.55rem; font-weight: 790; letter-spacing: -.06em; text-decoration: none; }
+.brand > span > span { color: var(--accent); }
 .shell { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
   position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; gap: 2rem;

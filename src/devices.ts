@@ -136,6 +136,61 @@ export function findDevice(db: DatabaseSync, id: string, kind: Kind) {
   return row;
 }
 
+export type AgentPermissions = { metricsEnabled: boolean; allowedPanels: string[] };
+
+export function panelComputer(db: DatabaseSync, panelId: string) {
+  const selection = db.prepare('SELECT computer_id FROM panel_computers WHERE panel_id=?').get(panelId);
+  if (selection) return selection.computer_id as string | null;
+  const allowed = db.prepare(`SELECT p.computer_id FROM agent_panel_permissions p
+    JOIN agent_permissions a USING(computer_id) JOIN devices d ON d.id=p.computer_id
+    WHERE p.panel_id=? AND a.metrics_enabled=1 AND d.revoked_at IS NULL LIMIT 2`).all(panelId);
+  return allowed.length === 1 ? String(allowed[0].computer_id) : null;
+}
+
+export function selectPanelComputer(db: DatabaseSync, panelId: string, computerId: string | null) {
+  transaction(db, () => {
+    if (findDevice(db,panelId,'panel').revoked_at !== null) throw new HttpError(409,'conflict','O painel está revogado.');
+    if (computerId) {
+      if (findDevice(db,computerId,'agent').revoked_at !== null)
+        throw new HttpError(409,'conflict','O computador está revogado.');
+      if (!agentMetricsEnabled(db,computerId))
+        throw new HttpError(409,'conflict','Ative o recebimento de métricas nos detalhes do computador.');
+      db.prepare('INSERT OR IGNORE INTO agent_permissions VALUES (?,1)').run(computerId);
+      db.prepare('INSERT OR IGNORE INTO agent_panel_permissions VALUES (?,?)').run(computerId,panelId);
+    }
+    db.prepare('INSERT INTO panel_computers VALUES (?,?) ON CONFLICT(panel_id) DO UPDATE SET computer_id=excluded.computer_id')
+      .run(panelId,computerId);
+  });
+}
+
+export function agentMetricsEnabled(db: DatabaseSync, id: string) {
+  return db.prepare('SELECT metrics_enabled FROM agent_permissions WHERE computer_id=?').get(id)?.metrics_enabled !== 0;
+}
+
+export function readAgentPermissions(db: DatabaseSync, id: string): AgentPermissions {
+  return {
+    metricsEnabled: agentMetricsEnabled(db,id),
+    allowedPanels: db.prepare('SELECT panel_id FROM agent_panel_permissions WHERE computer_id=? ORDER BY panel_id')
+      .all(id).map(row => String(row.panel_id)),
+  };
+}
+
+export function updateAgentPermissions(db: DatabaseSync, id: string, permissions: AgentPermissions) {
+  return transaction(db, () => {
+    if (findDevice(db,id,'agent').revoked_at !== null) throw new HttpError(409,'conflict','O computador está revogado.');
+    const panel = db.prepare("SELECT 1 FROM devices WHERE id=? AND kind='panel' AND revoked_at IS NULL");
+    for (const panelId of permissions.allowedPanels) {
+      if (!panel.get(panelId)) throw new HttpError(400,'invalid_input','Selecione apenas painéis pareados ativos.','allowedPanels');
+    }
+    db.prepare('INSERT INTO agent_permissions VALUES (?,?) ON CONFLICT(computer_id) DO UPDATE SET metrics_enabled=excluded.metrics_enabled')
+      .run(id,Number(permissions.metricsEnabled));
+    db.prepare('DELETE FROM agent_panel_permissions WHERE computer_id=?').run(id);
+    const allow = db.prepare('INSERT INTO agent_panel_permissions VALUES (?,?)');
+    for (const panelId of permissions.allowedPanels) allow.run(id,panelId);
+    return readAgentPermissions(db,id);
+  });
+}
+
 export function snapshotRef(db: DatabaseSync, id: string, kind: 'desired' | 'applied') {
   const table = kind === 'desired' ? 'assignments' : 'applied_snapshots';
   const row = db.prepare('SELECT a.profile_id,a.revision,r.hash FROM '+table+' a JOIN revisions r ON r.profile_id=a.profile_id AND r.revision=a.revision WHERE a.panel_id=?').get(id);
@@ -160,6 +215,8 @@ export function deviceView(db: DatabaseSync, row: Device, online: boolean) {
 export function revokeDevice(db: DatabaseSync, id: string, kind: Kind) {
   transaction(db, () => {
     const row = findDevice(db,id,kind);
+    if (kind === 'agent') db.prepare('DELETE FROM agent_permissions WHERE computer_id=?').run(id);
+    else db.prepare('DELETE FROM agent_panel_permissions WHERE panel_id=?').run(id);
     db.prepare('UPDATE devices SET credential_hash=NULL,revoked_at=? WHERE id=?').run(Date.now(),id);
     db.prepare("UPDATE pairings SET status='revoked' WHERE kind=? AND device_id=? AND status IN ('pending','approved')")
       .run(row.kind,row.device_id);

@@ -143,3 +143,12 @@ export async function loadDevices(api: AdminApi, path: string, signal: AbortSign
     if (result.items.length === 0 || offset >= result.total) return devices;
   }
 }
+
+export type AgentPermissions = { metricsEnabled: boolean; allowedPanels: string[] };
+export type AgentMetric = {
+  key: string; type: string; unit: string; quality: 'fresh' | 'stale' | 'unavailable';
+  origin: { provider: string; scope: string; hardwareId?: string; sensorId?: string };
+  logicalCount?: number; physicalCores?: number;
+};
+export type AgentInventory = { items: AgentMetric[] };
+export const agentInventoryPath = (id: string) => entityPath('/computers', id) + '/metrics';

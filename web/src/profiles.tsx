@@ -143,7 +143,7 @@ function ProfileDetails({ id, api, refresh, reload, onClose, onDelete, onDirty }
         </div>
       </details>}
       {draft.pending && !draft.value && <Loading>Carregando rascunho.</Loading>}
-      {draft.value && <DraftEditor {...{ path, api, reload, targets, onDirty }} profileId={id} record={draft.value}
+      {draft.value && <DraftEditor {...{ path, api, refresh, reload, targets, onDirty }} profileId={id} record={draft.value}
         computers={computers.value ?? []} sources={sources.value?.items ?? []} actions={actions.value?.items ?? []} onPublished={setRevision} />}
       <RevisionList {...{ path, api, refresh, reload }} panels={eligible} selected={revision} setSelected={setRevision} />
     </>}

@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { catalog } from '../../contracts/v1/layout.mjs';
-import { sourceMetricKey, type Binding, type Device, type HttpSource, type Page, type Rect, type RemoteAction, type Widget, type WidgetStyle } from './api';
-import { contentEnd, fitRect, icons, metrics, viewport, widgetLabels } from './editor-model';
+import { agentInventoryPath, sourceMetricKey, type AdminApi, type AgentInventory, type Binding, type Device, type HttpSource, type Page, type Rect, type RemoteAction, type Widget, type WidgetStyle } from './api';
+import { contentEnd, fitRect, icons, metricBinding, metrics, viewport, widgetLabels } from './editor-model';
+import { useResource } from './shared';
 import { sourceQuality } from './sources';
 
 const encoder = new TextEncoder();
@@ -56,8 +57,8 @@ export function canBind(item: Widget) {
     item.kind === 'media' || item.kind === 'status';
 }
 
-function BindingFields({ item, computers, sources, onChange }: {
-  item: Widget; computers: Device[]; sources: HttpSource[]; onChange: (value?: Binding) => void;
+function BindingFields({ item, api, refresh, computers, sources, onChange }: {
+  item: Widget; api: AdminApi; refresh: number; computers: Device[]; sources: HttpSource[]; onChange: (value?: Binding) => void;
 }) {
   const compatible = (metric: {key: string; type: string}) => {
     switch (item.kind) {
@@ -74,6 +75,8 @@ function BindingFields({ item, computers, sources, onChange }: {
   const metricId = item.binding?.metric ?? measurement;
   const computer = computers.find(entry => entry.id === sourceId);
   const http = sources.find(entry => entry.id === sourceId);
+  const inventory = useResource<AgentInventory>(api, computer && computer.state !== 'revoked' ?
+    agentInventoryPath(computer.id) : null, refresh);
   function options(id: string) {
     const config = sources.find(entry => entry.id === id);
     return config ? config.fields.map(field => ({...field,key:sourceMetricKey(field)})).filter(compatible) :
@@ -81,12 +84,16 @@ function BindingFields({ item, computers, sources, onChange }: {
   }
   const available = options(sourceId);
   const metric = available.find(candidate => candidate.key === metricId);
+  const origins = inventory.value?.items.filter(entry => entry.key === metricId && entry.origin.hardwareId) ?? [];
+  const selectedOrigin = origins.findIndex(({origin}) => origin.hardwareId === item.binding?.hardwareId &&
+    origin.sensorId === item.binding?.sensorId);
   const reading = http?.reading?.values.find(entry => entry.key === metricId);
   const active = computers.filter(entry => entry.state !== 'revoked');
   function choose(nextSource: string, nextMetric: string) {
     setSource(nextSource);
     setMeasurement(nextMetric);
-    onChange(nextSource && nextMetric ? { sourceId: nextSource, metric: nextMetric } : undefined);
+    const candidates = nextSource === computer?.id ? inventory.value?.items.filter(entry => entry.key === nextMetric) : undefined;
+    onChange(nextSource && nextMetric ? metricBinding(nextSource,nextMetric,candidates?.length === 1 ? candidates[0] : undefined) : undefined);
   }
   return <div className="editor-fields">
     <label>Fonte de dados
@@ -116,15 +123,25 @@ function BindingFields({ item, computers, sources, onChange }: {
     {http && metric && <small>{http.enabled ? sourceQuality[reading?.quality ?? 'unavailable'].label : 'Coleta pausada'}</small>}
     {item.binding && computer && 'capability' in (metric ?? {}) &&
       !computer.capabilities[(metric as { capability: string }).capability] && <small>O computador ainda não anunciou esta capacidade.</small>}
-    {item.binding && metric && 'hardwareId' in metric && <TextField label={'scope' in metric && (metric.scope === 'gpu_adapter' || metric.scope === 'gpu_board') ? 'ID da GPU' : 'ID do hardware'}
+    {item.binding && origins.length > 0 && <label>{metricId.startsWith('disk.') ? 'Volume' : 'Hardware ou sensor'}
+      <select value={selectedOrigin === -1 ? '' : String(selectedOrigin)} onChange={event => {
+        onChange(metricBinding(sourceId,metricId,origins[Number(event.target.value)]));
+      }}>
+        <option value="" disabled>{item.binding.hardwareId ? 'Origem salva: ' + item.binding.hardwareId : 'Selecione uma origem'}</option>
+        {origins.map(({origin,quality}, index) => <option key={JSON.stringify([origin.hardwareId,origin.sensorId])} value={index}>
+          {[origin.hardwareId,origin.sensorId,origin.provider,quality === 'fresh' ? '' : 'Sem leitura'].filter(Boolean).join(' · ')}
+        </option>)}
+      </select>
+    </label>}
+    {item.binding && origins.length === 0 && metric && 'hardwareId' in metric && <TextField label={'scope' in metric && (metric.scope === 'gpu_adapter' || metric.scope === 'gpu_board') ? 'ID da GPU' : 'ID do hardware'}
       limit={64} value={item.binding.hardwareId ?? ''} onChange={value => onChange({ ...item.binding!, hardwareId: value || undefined })} />}
-    {item.binding && metric && 'sensorId' in metric && <TextField label="ID do sensor" limit={64}
+    {item.binding && origins.length === 0 && metric && 'sensorId' in metric && <TextField label="ID do sensor" limit={64}
       value={item.binding.sensorId ?? ''} onChange={value => onChange({ ...item.binding!, sensorId: value || undefined })} />}
   </div>;
 }
 
-export function WidgetInspector({ item, pages, computers, sources, actions, arc, onChange }: {
-  item: Widget; pages: Page[]; computers: Device[]; sources: HttpSource[]; actions: RemoteAction[];
+export function WidgetInspector({ item, api, refresh, pages, computers, sources, actions, arc, onChange }: {
+  item: Widget; api: AdminApi; refresh: number; pages: Page[]; computers: Device[]; sources: HttpSource[]; actions: RemoteAction[];
   arc: boolean; onChange: (next: Widget) => void;
 }) {
   const { rect, style } = item;
@@ -217,7 +234,7 @@ export function WidgetInspector({ item, pages, computers, sources, actions, arc,
     <h4>{widgetLabels[item.kind]}</h4>
     {properties()}
     {canBind(item) && !switchAction && <details><summary>Fonte de dados</summary>
-      <BindingFields item={item} computers={computers} sources={sources} onChange={binding => onChange({ ...item, binding })} />
+      <BindingFields {...{item,api,refresh,computers,sources}} onChange={binding => onChange({ ...item, binding })} />
     </details>}
     <details open><summary>Posição e tamanho</summary>
       <div className="two-columns">

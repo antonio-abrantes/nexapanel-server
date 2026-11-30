@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ApiError, type AdminApi, type Device, type Draft, type DraftRecord, type HttpSource, type Page, type RemoteAction, type SnapshotRef, type WidgetKind } from './api';
+import { ApiError, agentInventoryPath, type AdminApi, type AgentInventory, type Device, type Draft, type DraftRecord, type HttpSource, type Page, type RemoteAction, type SnapshotRef, type WidgetKind } from './api';
 import { limits, makePage, makeWidget, models, moveItem, navigationLabels, newId, snapshotProblem,
   supportsWidget, targetLimit, widgetCaption, widgetLabels, type Model } from './editor-model';
 import { PanelPreview } from './panel-preview';
-import { ActionFeedback, useAction } from './shared';
+import { ActionFeedback, useAction, useResource } from './shared';
 import { NumberField, TextField, WidgetInspector } from './widget-inspector';
 
 function OrderButtons({ label, index, length, move }: { label: string; index: number; length: number; move: (delta: number) => void }) {
@@ -50,8 +50,8 @@ function duplicatePage(page: Page): Page {
   } as Page['widgets'][number])) };
 }
 
-export function DraftEditor({ path, profileId, record, api, reload, targets, computers, sources, actions, onPublished, onDirty }: {
-  path: string; profileId: string; record: DraftRecord; api: AdminApi; reload: () => void;
+export function DraftEditor({ path, profileId, record, api, refresh, reload, targets, computers, sources, actions, onPublished, onDirty }: {
+  path: string; profileId: string; record: DraftRecord; api: AdminApi; refresh: number; reload: () => void;
   targets: Device[]; computers: Device[]; sources: HttpSource[]; actions: RemoteAction[];
   onPublished: (revision: number) => void; onDirty: (dirty: boolean) => void;
 }) {
@@ -60,6 +60,9 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
   const [pageId, setPageId] = useState('');
   const [widgetId, setWidgetId] = useState('');
   const [model, setModel] = useState<Model>('empty');
+  const [modelComputer, setModelComputer] = useState('');
+  const modelInventory = useResource<AgentInventory>(api,
+    model === 'computer' && modelComputer ? agentInventoryPath(modelComputer) : null, refresh);
   const [widgetKind, setWidgetKind] = useState<WidgetKind>('text');
   const action = useAction();
   const current = saved && saved.editVersion > record.editVersion ? saved : record;
@@ -183,9 +186,17 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
             <label>Modelo<select value={model} onChange={event => setModel(event.target.value as Model)}>
               {Object.entries(models).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select></label>
+            {model === 'computer' && <label>Computador para o monitor
+              <select value={modelComputer} onChange={event => setModelComputer(event.target.value)}>
+                <option value="">Configurar depois</option>
+                {computers.filter(entry => entry.state !== 'revoked').map(entry =>
+                  <option key={entry.id} value={entry.id}>{entry.name}{entry.state === 'offline' ? ' · Offline' : ''}</option>)}
+              </select>
+            </label>}
             <button type="button" disabled={!canAddPage || modelSize > maxPageWidgets || totalWidgets + modelSize > maxWidgets ||
-              modelKinds.some(kind => !supportsWidget(targets, kind))}
-              onClick={() => insertPage(makePage(model, draft.pages, arc))}>Adicionar página</button>
+              modelKinds.some(kind => !supportsWidget(targets, kind)) || (modelInventory.pending && !modelInventory.value)}
+              onClick={() => insertPage(makePage(model, draft.pages, arc, modelComputer && model === 'computer' ?
+                {id:modelComputer,readings:modelInventory.value?.items ?? []} : undefined))}>Adicionar página</button>
             <div className="panel-heading editor-divider"><h4>Widgets</h4><small>{page.widgets.length}/{maxPageWidgets}</small></div>
             <div className="editor-list" aria-label="Widgets da página">
               {page.widgets.map(widget => <button type="button" aria-pressed={widget.id === widgetId}
@@ -217,7 +228,7 @@ export function DraftEditor({ path, profileId, record, api, reload, targets, com
           </div>
           <div className="editor-side-properties editor-fields">
             {item ? <>
-              <WidgetInspector key={item.id} {...{ item, computers, sources, actions, arc }} pages={draft.pages}
+              <WidgetInspector key={item.id} {...{ item, api, refresh, computers, sources, actions, arc }} pages={draft.pages}
                 onChange={next => updatePage(previous => ({ ...previous,
                   widgets: previous.widgets.map(widget => widget.id === next.id ? next : widget),
                 }))} />
