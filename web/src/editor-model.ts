@@ -25,9 +25,19 @@ export const metricLabels: Record<keyof typeof catalog.metrics, string> = {
   'gpu.board.power.watts': 'Potência da placa de vídeo',
   'system.input.power.watts': 'Potência na entrada do sistema',
   'media.title': 'Título da mídia',
+  'media.player': 'Player atual',
+  'cpu.thermal.headroom.celsius': 'Margem até o limite térmico da CPU',
+  'cpu.package.tjmax.celsius': 'Limite térmico da CPU',
   'media.playing': 'Estado da reprodução',
   'audio.volume.percent': 'Volume',
   'audio.mute': 'Áudio silenciado',
+};
+export const pcControlLabels = {
+  'media.previous': 'Anterior',
+  'media.playPause': 'Reproduzir ou pausar',
+  'media.next': 'Próxima',
+  'audio.setVolume': 'Ajustar volume',
+  'audio.setMute': 'Silenciar ou reativar',
 };
 export const metrics = Object.entries(catalog.metrics).map(([key, metric]) => ({
   key, label: metricLabels[key as keyof typeof metricLabels], ...metric,
@@ -116,7 +126,8 @@ export function makePage(model: Model, pages: Page[], arc = true,
     }
     case 'media':
       title = 'Mídia';
-      widgets = [widget('media', 8, 32, 304, 62, { label: 'Player' })];
+      widgets = [{...widget('media', 8, 32, 304, 126, { label: 'Player', controls: Object.keys(pcControlLabels) }),
+        binding: computer ? metricBinding(computer.id,'media.title') : undefined}];
       break;
     case 'clock':
       title = 'Relógio';
@@ -137,7 +148,7 @@ export function makeWidget(kind: WidgetKind, index: number): Widget {
     case 'progress': return widget(kind, x, y, 148, 50, { label: 'Medidor', min: 0, max: 100, variant: 'bar' });
     case 'button': return widget(kind, x, y, 148, 50, { label: 'Novo botão' });
     case 'status': return widget(kind, x, y, 148, 48, { label: 'Estado' });
-    case 'media': return widget(kind, 8, y, 304, 50, { label: 'Mídia' });
+    case 'media': return widget(kind, 8, 32, 304, 126, { label: 'Mídia' });
     case 'clock': return widget(kind, 8, y, 304, 56, { format: '24h', showDate: true }, { font: 'large' });
     case 'core_strip': return widget(kind, 8, y, 304, 40, { label: 'CPU lógica', offset: 0, count: 8 });
   }

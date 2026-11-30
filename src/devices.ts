@@ -136,7 +136,10 @@ export function findDevice(db: DatabaseSync, id: string, kind: Kind) {
   return row;
 }
 
-export type AgentPermissions = { metricsEnabled: boolean; allowedPanels: string[] };
+export type AgentPermissions = {
+  metricsEnabled: boolean; allowedPanels: string[];
+  commandPermissions?: {panelId: string; commands: string[]}[];
+};
 
 export function panelComputer(db: DatabaseSync, panelId: string) {
   const selection = db.prepare('SELECT computer_id FROM panel_computers WHERE panel_id=?').get(panelId);
@@ -168,10 +171,18 @@ export function agentMetricsEnabled(db: DatabaseSync, id: string) {
 }
 
 export function readAgentPermissions(db: DatabaseSync, id: string): AgentPermissions {
+  const grants = new Map<string, string[]>();
+  for (const row of db.prepare('SELECT panel_id,command FROM agent_command_permissions WHERE computer_id=? ORDER BY panel_id,command').all(id)) {
+    const panelId = String(row.panel_id);
+    const commands = grants.get(panelId) ?? [];
+    commands.push(String(row.command));
+    grants.set(panelId, commands);
+  }
   return {
     metricsEnabled: agentMetricsEnabled(db,id),
     allowedPanels: db.prepare('SELECT panel_id FROM agent_panel_permissions WHERE computer_id=? ORDER BY panel_id')
       .all(id).map(row => String(row.panel_id)),
+    commandPermissions: Array.from(grants, ([panelId, commands]) => ({panelId, commands})),
   };
 }
 
@@ -182,11 +193,26 @@ export function updateAgentPermissions(db: DatabaseSync, id: string, permissions
     for (const panelId of permissions.allowedPanels) {
       if (!panel.get(panelId)) throw new HttpError(400,'invalid_input','Selecione apenas painéis pareados ativos.','allowedPanels');
     }
+    if (permissions.commandPermissions) {
+      const unique = new Set<string>();
+      for (const grant of permissions.commandPermissions) {
+        if (unique.has(grant.panelId) || !panel.get(grant.panelId))
+          throw new HttpError(400,'invalid_input','Selecione painéis ativos, sem repetir permissões.','commandPermissions');
+        unique.add(grant.panelId);
+      }
+      db.prepare('DELETE FROM agent_command_permissions WHERE computer_id=?').run(id);
+      const allowCommand = db.prepare('INSERT INTO agent_command_permissions VALUES (?,?,?)');
+      for (const grant of permissions.commandPermissions)
+        for (const command of grant.commands) allowCommand.run(id,grant.panelId,command);
+    }
     db.prepare('INSERT INTO agent_permissions VALUES (?,?) ON CONFLICT(computer_id) DO UPDATE SET metrics_enabled=excluded.metrics_enabled')
       .run(id,Number(permissions.metricsEnabled));
     db.prepare('DELETE FROM agent_panel_permissions WHERE computer_id=?').run(id);
     const allow = db.prepare('INSERT INTO agent_panel_permissions VALUES (?,?)');
     for (const panelId of permissions.allowedPanels) allow.run(id,panelId);
+    db.prepare(`DELETE FROM agent_command_permissions WHERE computer_id=? AND NOT EXISTS (
+      SELECT 1 FROM agent_panel_permissions a WHERE a.computer_id=agent_command_permissions.computer_id
+      AND a.panel_id=agent_command_permissions.panel_id)`).run(id);
     return readAgentPermissions(db,id);
   });
 }
@@ -217,6 +243,7 @@ export function revokeDevice(db: DatabaseSync, id: string, kind: Kind) {
     const row = findDevice(db,id,kind);
     if (kind === 'agent') db.prepare('DELETE FROM agent_permissions WHERE computer_id=?').run(id);
     else db.prepare('DELETE FROM agent_panel_permissions WHERE panel_id=?').run(id);
+    db.prepare('DELETE FROM agent_command_permissions WHERE computer_id=? OR panel_id=?').run(id,id);
     db.prepare('UPDATE devices SET credential_hash=NULL,revoked_at=? WHERE id=?').run(Date.now(),id);
     db.prepare("UPDATE pairings SET status='revoked' WHERE kind=? AND device_id=? AND status IN ('pending','approved')")
       .run(row.kind,row.device_id);

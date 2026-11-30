@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { catalog } from '../../contracts/v1/layout.mjs';
 import { agentInventoryPath, sourceMetricKey, type AdminApi, type AgentInventory, type Binding, type Device, type HttpSource, type Page, type Rect, type RemoteAction, type Widget, type WidgetStyle } from './api';
-import { contentEnd, fitRect, icons, metricBinding, metrics, viewport, widgetLabels } from './editor-model';
+import { contentEnd, fitRect, icons, metricBinding, metrics, pcControlLabels, viewport, widgetLabels } from './editor-model';
 import { useResource } from './shared';
 import { sourceQuality } from './sources';
 
@@ -226,7 +226,17 @@ export function WidgetInspector({ item, api, refresh, pages, computers, sources,
           <NumberField label="Quantidade" min={1} max={32} value={item.props.count}
             onChange={count => onChange({ ...item, props: { ...item.props, count } })} />
         </div>}
-        {item.kind === 'media' && <small>Exibe informações da mídia. Os controles dependem do agente e das permissões.</small>}
+        {item.kind === 'media' && <fieldset className="stack">
+          <legend>Controles do player</legend>
+          {Object.entries(pcControlLabels).map(([control,label]) => <label className="editor-check" key={control}>
+            <input type="checkbox" checked={item.props.controls?.includes(control) ?? false} onChange={event => {
+              const current = item.props.controls ?? [];
+              const controls = event.target.checked ? [...current,control] : current.filter(value => value !== control);
+              onChange({...item,props:{...item.props,controls}});
+            }} /> {label}
+          </label>)}
+          <small>Os controles precisam de pelo menos 180 × 110 no painel e de permissão para o computador selecionado.</small>
+        </fieldset>}
       </>;
     }
   }

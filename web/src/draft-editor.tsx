@@ -186,7 +186,7 @@ export function DraftEditor({ path, profileId, record, api, refresh, reload, tar
             <label>Modelo<select value={model} onChange={event => setModel(event.target.value as Model)}>
               {Object.entries(models).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select></label>
-            {model === 'computer' && <label>Computador para o monitor
+            {(model === 'computer' || model === 'media') && <label>Computador para esta página
               <select value={modelComputer} onChange={event => setModelComputer(event.target.value)}>
                 <option value="">Configurar depois</option>
                 {computers.filter(entry => entry.state !== 'revoked').map(entry =>
@@ -195,7 +195,7 @@ export function DraftEditor({ path, profileId, record, api, refresh, reload, tar
             </label>}
             <button type="button" disabled={!canAddPage || modelSize > maxPageWidgets || totalWidgets + modelSize > maxWidgets ||
               modelKinds.some(kind => !supportsWidget(targets, kind)) || (modelInventory.pending && !modelInventory.value)}
-              onClick={() => insertPage(makePage(model, draft.pages, arc, modelComputer && model === 'computer' ?
+              onClick={() => insertPage(makePage(model, draft.pages, arc, modelComputer && (model === 'computer' || model === 'media') ?
                 {id:modelComputer,readings:modelInventory.value?.items ?? []} : undefined))}>Adicionar página</button>
             <div className="panel-heading editor-divider"><h4>Widgets</h4><small>{page.widgets.length}/{maxPageWidgets}</small></div>
             <div className="editor-list" aria-label="Widgets da página">

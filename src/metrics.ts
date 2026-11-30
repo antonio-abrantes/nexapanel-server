@@ -53,7 +53,7 @@ function sameBinding(binding: Subscription, metric: Metric) {
 }
 
 export function isComputerMetric(key: string) {
-  return /^(cpu|gpu|memory|disk|system)\./.test(key) && Object.hasOwn(catalog.metrics,key);
+  return /^(cpu|gpu|memory|disk|system|media|audio)\./.test(key) && Object.hasOwn(catalog.metrics,key);
 }
 
 function projected(stored: Stored, subscription: Subscription, now: number): Metric[] {

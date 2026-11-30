@@ -10,6 +10,7 @@ import { assertContract, HttpError } from './contracts.ts';
 import { agentMetricsEnabled, panelComputer, requireDevice, snapshotRef, type Kind } from './devices.ts';
 import { confirmApplied, isPanelLayout, readRevision, recordRejection, type SnapshotRef } from './profiles.ts';
 import { createAgentMetrics, metricSubscriptions, panelComputerSource, switchMetric, switchSourcePrefix, type LogicalBatch, type Metric, type Subscription } from './metrics.ts';
+import { allowedPcCommands, createPcCommands, mediaMetrics, type PcRequest } from './pc-commands.ts';
 import type { Sources } from './sources.ts';
 import { createTransport, handshakeKey } from './ws-transport.ts';
 
@@ -23,6 +24,8 @@ type Connection = {
   maxBytes: number; snapshots: boolean; layoutModes: boolean; transport: ReturnType<typeof createTransport>;
   logicalLimit: number; computerMonitor?: boolean; computerTemperatures?: boolean; computerAverageTemperature?: boolean;
   computerThermalHeadroom?: boolean; computerTjMax?: boolean;
+  computerControls?: boolean; commands: Set<string>; mediaSources: Map<string,Set<string>>;
+  sentCommandAccess: Map<string,string>;
   reference?: SnapshotRef;
   subscriptions: Map<string,Subscription[]>;
   sentMetrics: Map<string,{signature: string; metric: Metric}>;
@@ -43,6 +46,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
   const sockets = new Set<Connection>();
   const streams = new Map<ServerResponse, { request: IncomingMessage; session: Session }>();
   const agentMetrics = createAgentMetrics();
+  const pcCommands = createPcCommands();
 
   function closeEventStream(response: ServerResponse) {
     streams.delete(response);
@@ -102,9 +106,45 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
 
   function subscribe(connection: Connection, reference = snapshotRef(db,connection.id,'applied')) {
     connection.reference = reference ? {profileId:String(reference.profileId),revision:Number(reference.revision),snapshotHash:String(reference.snapshotHash)} : undefined;
-    connection.subscriptions = reference
-      ? metricSubscriptions(readRevision(db,String(reference.profileId),Number(reference.revision))) : new Map();
+    const snapshot = reference && readRevision(db,String(reference.profileId),Number(reference.revision));
+    connection.subscriptions = snapshot ? metricSubscriptions(snapshot) : new Map();
+    connection.mediaSources.clear();
+    if (connection.computerControls && snapshot) {
+      for (const page of snapshot.pages) for (const widget of page.widgets) {
+        if (widget.kind !== 'media' || widget.binding?.metric !== 'media.title') continue;
+        const controls = connection.mediaSources.get(widget.binding.sourceId) ?? new Set<string>();
+        if (widget.rect.width >= 180 && widget.rect.height >= 110)
+          for (const name of widget.props.controls ?? []) controls.add(name);
+        connection.mediaSources.set(widget.binding.sourceId,controls);
+      }
+    }
+    if (connection.computerControls && connection.computerMonitor)
+      connection.mediaSources.set(panelComputerSource,new Set(catalog.commands));
     connection.sentMetrics.clear();
+  }
+
+  function commandTarget(panel: Connection, sourceId: string, now: number) {
+    if (!panel.mediaSources.has(sourceId)) return undefined;
+    const id = sourceId === panelComputerSource ? panelComputer(db,panel.id) : sourceId;
+    const agent = id ? connected.get(id) : undefined;
+    return agent?.kind === 'agent' && now-agent.lastSeen < offlineTimeoutMs ? agent : undefined;
+  }
+
+  function publishCommandAccess(panel: Connection, now: number) {
+    for (const sourceId of new Set([...panel.mediaSources.keys(),...panel.sentCommandAccess.keys()])) {
+      const agent = commandTarget(panel,sourceId,now);
+      const commands = agent ? commandsForSource(panel,sourceId,agent) : [];
+      const payload = {sourceId,computerId:commands.length && agent ? agent.id : null,commands};
+      const signature = JSON.stringify(payload);
+      if (signature !== panel.sentCommandAccess.get(sourceId)) send(panel,'command.access',payload);
+      if (panel.mediaSources.has(sourceId)) panel.sentCommandAccess.set(sourceId,signature);
+      else panel.sentCommandAccess.delete(sourceId);
+    }
+  }
+
+  function commandsForSource(panel: Connection, sourceId: string, agent: Connection) {
+    const controls = panel.mediaSources.get(sourceId);
+    return allowedPcCommands(db,panel.id,agent.id,agent.commands).filter(name => controls?.has(name));
   }
 
   function fitMetric(sourceId: string, metric: Metric, limit: number): Metric[] {
@@ -135,6 +175,12 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
     const subscriptions = new Map(connection.subscriptions);
     subscriptions.delete(panelComputerSource);
     if (monitor) subscriptions.set(panelComputerSource,[...monitor.keys()].map(metric => ({sourceId:panelComputerSource,metric})));
+    for (const sourceId of connection.mediaSources.keys()) {
+      const bindings = subscriptions.get(sourceId) ?? [];
+      subscriptions.set(sourceId,[...bindings,...mediaMetrics.filter(metric =>
+        !bindings.some(binding => binding.metric === metric && !binding.hardwareId && !binding.sensorId))
+        .map(metric => ({sourceId,metric}))]);
+    }
     for (const [sourceId,bindings] of subscriptions) {
       let values: Metric[] = [];
       let pending: [string,{signature: string; metric: Metric}][] = [];
@@ -149,7 +195,10 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       for (const binding of bindings) {
         const id = JSON.stringify([sourceId,binding.metric,binding.hardwareId,binding.sensorId,binding.offset,binding.count]);
         const previous = connection.sentMetrics.get(id)?.metric;
-        const [reading] = sourceId === panelComputerSource ? [monitor?.get(binding.metric)]
+        const [reading] = sourceId === panelComputerSource
+          ? mediaMetrics.some(metric => metric === binding.metric)
+            ? agentMetrics.read(computerId ?? sourceId,binding,now,!!computerId && permitted.has(computerId))
+            : [monitor?.get(binding.metric)]
           : sourceId.startsWith(switchSourcePrefix) && binding.metric === switchMetric
           ? actions.readState(connection.id,connection.reference,sourceId,now)
           : binding.metric.startsWith('http.') ? sources.read(sourceId,binding,now)
@@ -179,10 +228,12 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       }
       flush();
     }
+    if (connection.computerControls) publishCommandAccess(connection,now);
   }
 
   function remove(connection: Connection) {
     sockets.delete(connection);
+    pcCommands.disconnect(connection.sessionId);
     if (connected.get(connection.id) === connection) {
       connected.delete(connection.id);
       if (connection.kind === 'agent') agentMetrics.disconnect(connection.id);
@@ -231,6 +282,8 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       connection.computerAverageTemperature = connection.computerTemperatures && payload.capabilities.computerAverageTemperature === true;
       connection.computerThermalHeadroom = connection.computerTemperatures && payload.capabilities.computerThermalHeadroom === true;
       connection.computerTjMax = connection.computerTemperatures && payload.capabilities.computerTjMax === true;
+      connection.computerControls = connection.snapshots && payload.capabilities.computerControls === true;
+      if (connection.kind === 'agent') connection.commands = new Set(payload.capabilities.commands ?? []);
       connection.layoutModes = connection.snapshots && payload.capabilities.layoutModes === true;
       connection.received = message.sequence;
       connection.lastSeen = connection.updated = connection.heartbeat = now;
@@ -242,7 +295,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       if (connection.snapshots) subscribe(connection);
       if (previous) previous.transport.finish(1000);
       send(connection,'welcome',{ heartbeatIntervalMs:heartBeatIntervalMs,offlineTimeoutMs,maxMessageBytes:connection.maxBytes,
-        ...(connection.kind === 'agent' ? { cpuThermalMetrics:true,cpuTjMax:true } : {}) });
+        ...(connection.kind === 'agent' ? { cpuThermalMetrics:true,cpuTjMax:true,mediaCommands:true } : {}) });
       notify('device.changed',{ id:connection.id,state:'online' });
       const metrics = clock.metrics();
       if (metrics) sendClock(connection,metrics);
@@ -267,6 +320,24 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
         send(connection,'heartbeat.ack',{});
         break;
       case 'heartbeat.ack':
+        break;
+      case 'command.request': {
+        if (!connection.computerControls) { send(connection,'error',{code:'forbidden'}); break; }
+        const request = message.payload as PcRequest;
+        const agent = commandTarget(connection,request.sourceId,now);
+        if (!agent || agent.id !== request.computerId ||
+          !commandsForSource(connection,request.sourceId,agent).includes(request.command)) {
+          send(connection,'command.result',{requestId:request.requestId,command:request.command,status:'unavailable'});
+          break;
+        }
+        pcCommands.request(request,connection.sessionId,agent.sessionId,now,result => {
+          if (connected.get(connection.id) === connection) send(connection,'command.result',result);
+        },payload => send(agent,'command.execute',payload));
+        break;
+      }
+      case 'command.result':
+        if (connection.kind === 'agent') pcCommands.result(connection.sessionId,message.payload,now);
+        else send(connection,'error',{code:'forbidden'});
         break;
       case 'action.request':
       case 'action.confirm': {
@@ -309,6 +380,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
         break;
       case 'capabilities.update':
         if (connection.kind !== 'agent') { send(connection,'error',{ code:'forbidden' }); break; }
+        connection.commands = new Set(message.payload.commands ?? []);
         db.prepare('UPDATE devices SET capabilities=? WHERE id=?').run(JSON.stringify(message.payload),connection.id);
         notify('device.changed',{ id:connection.id });
         break;
@@ -332,6 +404,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       id:device.id,deviceId:device.device_id,kind,sessionId:randomUUID(),welcomed:false,received:0,sent:0,
       lastSeen:Date.now(),updated:0,heartbeat:0,maxBytes:wsMessageBytes,snapshots:false,layoutModes:false,
       logicalLimit:catalog.limits.logicalProcessors,subscriptions:new Map(),sentMetrics:new Map(),
+      commands:new Set(),mediaSources:new Map(),sentCommandAccess:new Map(),
     } as Connection;
     connection.transport = createTransport(socket,(text,bytes) => {
       try { processMessage(connection,text,bytes); }
@@ -353,6 +426,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
   const ticker = setInterval(() => {
     const now = Date.now();
     if (actions.sweep(now)) notify('execution.changed',{});
+    pcCommands.sweep(now);
     for (const connection of sockets) {
       if (now - connection.lastSeen >= (connection.welcomed ? offlineTimeoutMs : 5000)) {
         connection.transport.finish(1001);

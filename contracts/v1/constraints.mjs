@@ -21,7 +21,7 @@ export function encodeSnapshot(snapshot, advertised = {}, capabilities = {}) {
 export function assertWireLimits(message, byteLength, sessionLimit = limits.wsMessageBytes) {
   let limit = Math.min(limits.wsMessageBytes, sessionLimit);
   if (message.type === 'metrics.update') limit = Math.min(limit, limits.metricsMessageBytes);
-  if (message.type === 'command.execute' || message.type === 'command.result') {
+  if (message.type.startsWith('command.')) {
     limit = Math.min(limit, limits.commandMessageBytes);
   }
   check(byteLength <= limit, 'capacity_exceeded', 'messageBytes');

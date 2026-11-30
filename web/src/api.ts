@@ -144,7 +144,10 @@ export async function loadDevices(api: AdminApi, path: string, signal: AbortSign
   }
 }
 
-export type AgentPermissions = { metricsEnabled: boolean; allowedPanels: string[] };
+export type AgentPermissions = {
+  metricsEnabled: boolean; allowedPanels: string[];
+  commandPermissions?: {panelId: string; commands: string[]}[];
+};
 export type AgentMetric = {
   key: string; type: string; unit: string; quality: 'fresh' | 'stale' | 'unavailable';
   origin: { provider: string; scope: string; hardwareId?: string; sensorId?: string };

@@ -6641,6 +6641,38 @@
             "items": {
               "$ref": "./nexapanel.schema.json#/$defs/Id"
             }
+          },
+          "commandPermissions": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "properties": {
+                "panelId": {
+                  "$ref": "./nexapanel.schema.json#/$defs/Id"
+                },
+                "commands": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 5,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "media.playPause",
+                      "media.next",
+                      "media.previous",
+                      "audio.setVolume",
+                      "audio.setMute"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "panelId",
+                "commands"
+              ],
+              "additionalProperties": false
+            }
           }
         }
       },

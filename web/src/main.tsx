@@ -14,7 +14,7 @@ import './styles.css';
 type Screen = 'loading' | 'error' | 'setup' | 'login' | 'admin';
 const sections = {
   paineis: { title: 'Painéis', description: 'Acompanhe a conexão e a configuração dos painéis cadastrados.' },
-  computadores: { title: 'Computadores', description: 'Consulte os computadores pareados e as capacidades dos agentes.' },
+  computadores: { title: 'Computadores', description: 'Consulte os computadores pareados e configure as permissões de cada painel.' },
   pareamento: { title: 'Pareamento', description: 'Aprove uma solicitação com o código exibido no próprio dispositivo.' },
   perfis: { title: 'Perfis', description: 'Gerencie os perfis e as revisões que podem ser atribuídas aos painéis.' },
   fontes: { title: 'Fontes', description: 'Configure consultas HTTP e confira os valores dos widgets.' },
@@ -24,9 +24,9 @@ const sections = {
 type Section = keyof typeof sections;
 const brand = <><img src="./nexapanel.png" alt="" width={30} height={30} /><span>Nexa<span>Panel</span></span></>;
 
-function currentSection(): Section {
-  const hash = window.location.hash.slice(1);
-  return Object.hasOwn(sections, hash) ? hash as Section : 'paineis';
+function currentLocation(): { section: Section; deviceId: string } {
+  const [name, deviceId = ''] = window.location.hash.slice(1).split('/');
+  return Object.hasOwn(sections, name) ? { section: name as Section, deviceId } : { section: 'paineis', deviceId: '' };
 }
 
 function AuthForm({ setup, note, onLogin, onSetup }: {
@@ -109,7 +109,7 @@ function useLive(reload: () => void, checkSession: () => Promise<void>) {
 }
 
 function Admin({ session, onExpired, onLogout }: { session: Session; onExpired: () => void; onLogout: () => void }) {
-  const [section, setSection] = useState(currentSection);
+  const [{ section, deviceId }, setLocation] = useState(currentLocation);
   const [refresh, setRefresh] = useState(0);
   const reload = useCallback(() => setRefresh(value => value + 1), []);
   const logout = useAction();
@@ -133,7 +133,7 @@ function Admin({ session, onExpired, onLogout }: { session: Session; onExpired: 
   const connection = useLive(reload, checkSession);
   const version = useResource<ApiVersion>(api, '/version', refresh);
   useEffect(() => {
-    const update = () => setSection(currentSection());
+    const update = () => setLocation(currentLocation());
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
@@ -182,8 +182,8 @@ function Admin({ session, onExpired, onLogout }: { session: Session; onExpired: 
         {connection === 'retrying' && <p className="notice" role="status">Os dados já carregados podem estar desatualizados.</p>}
         {incompatible && <ErrorNotice error={new Error('A versão de protocolo do servidor é incompatível com este painel web.')} />}
         {!incompatible && <>
-          {section === 'paineis' && <Devices key="panels" kind="panel" {...{ api, refresh, reload }} />}
-          {section === 'computadores' && <Devices key="computers" kind="agent" {...{ api, refresh, reload }} />}
+          {section === 'paineis' && <Devices key="panels" kind="panel" selected={deviceId} {...{ api, refresh, reload }} />}
+          {section === 'computadores' && <Devices key="computers" kind="agent" selected={deviceId} {...{ api, refresh, reload }} />}
           {section === 'pareamento' && <Pairings {...{ api, refresh, reload }} />}
           {section === 'perfis' && <Profiles {...{ api, refresh, reload }} />}
           {section === 'fontes' && <Sources {...{ api, refresh, reload }} />}

@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, agentInventoryPath, entityPath, listPath, loadDevices, type AdminApi, type AgentInventory, type AgentPermissions, type AssignmentMode, type Device, type List, type Page, type Profile, type Published, type SnapshotRef } from './api';
-import { metricLabels } from './editor-model';
+import { metricLabels, pcControlLabels, widgetLabels } from './editor-model';
 import { ActionFeedback, Empty, ErrorNotice, formatDate, Loading, Pager, StateBadge, useAction, useResource } from './shared';
 import { applyRevision, AssignmentModeField, PanelLayoutStatus, assignmentCopy } from './panel-assignment';
 
@@ -10,13 +10,20 @@ const deviceStates = {
   revoked: { label: 'Revogado', tone: 'bad' },
 } as const;
 const capabilityNames: Record<string, string> = {
-  display: 'Tela', touch: 'Toque', snapshots: 'Snapshots', progressArc: 'Medidores em arco',
+  display: 'Tela', touch: 'Toque', snapshots: 'Revisões de telas', progressArc: 'Medidores em arco',
   schemaVersions: 'Versões de esquema', catalogVersions: 'Versões de catálogo', layoutModes: 'Adicionar e restaurar telas',
   logicalCpu: 'Processadores lógicos', gpu: 'GPU', temperature: 'Temperatura', power: 'Potência',
-  computerMonitor: 'Monitor nativo do computador',
+  computerMonitor: 'Monitor do computador',
+  computerControls: 'Controle de mídia e áudio',
   computerTemperatures: 'Temperaturas de CPU e GPU',
   computerAverageTemperature: 'Temperatura média dos núcleos',
+  computerThermalHeadroom: 'Margem térmica da CPU',
+  computerTjMax: 'Limite térmico da CPU (TjMax)',
+  actionSwitches: 'Ações de ligar e desligar',
+  widgets: 'Widgets compatíveis',
+  commands: 'Comandos disponíveis no computador',
 };
+const capabilityLists: Partial<Record<string, Record<string, string>>> = { widgets: widgetLabels, commands: pcControlLabels };
 type Props = { api: AdminApi; refresh: number; reload: () => void };
 
 function DeviceStatus({ state }: { state: Device['state'] }) {
@@ -24,11 +31,29 @@ function DeviceStatus({ state }: { state: Device['state'] }) {
   return <StateBadge tone={tone}>{label}</StateBadge>;
 }
 
-function capabilityValue(value: unknown) {
+function capabilityValue(name: string, value: unknown) {
   if (typeof value === 'boolean') return value ? 'Sim' : 'Não';
   if (typeof value === 'string' || typeof value === 'number') return String(value);
-  if (Array.isArray(value) && value.length) return value.map(item => typeof item === 'object' ? JSON.stringify(item) : String(item)).join(', ');
+  if (Array.isArray(value)) {
+    const labels = capabilityLists[name];
+    return value.map(item => typeof item === 'object' ? JSON.stringify(item) : labels?.[String(item)] ?? String(item)).join(', ') || 'Nenhum';
+  }
   return '—';
+}
+
+function DeviceCapabilities({ capabilities }: { capabilities: Device['capabilities'] }) {
+  const entries = Object.entries(capabilities).sort(([a], [b]) =>
+    Number(Boolean(capabilityLists[a])) - Number(Boolean(capabilityLists[b])) ||
+    (capabilityNames[a] ?? a).localeCompare(capabilityNames[b] ?? b, 'pt-BR'));
+  return <div className="detail-section stack">
+    <h3>Capacidades</h3>
+    {entries.length === 0 ? <p className="muted">Aguardando informações do dispositivo.</p>
+      : <dl className="details device-capabilities">{entries.map(([name, value]) =>
+        <div key={name} className={capabilityLists[name] ? 'inset capability-list' : 'inset'}>
+          <dt>{capabilityNames[name] ?? name}</dt>
+          <dd>{capabilityValue(name, value)}</dd>
+        </div>)}</dl>}
+  </div>;
 }
 
 function AssignRevision({ device, path, api, refresh, reload }: Props & { device: Device; path: string }) {
@@ -150,7 +175,8 @@ function PanelComputer({ device, path, api, refresh, reload }: Props & { device:
   const action = useAction();
   const selected = draft ?? primary.value?.computerId ?? '';
   const active = computers.value?.filter(item => item.state !== 'revoked') ?? [];
-  return <form className="stack" onSubmit={event => {
+  const savedComputer = active.find(item => item.id === primary.value?.computerId);
+  return <form className="detail-section stack" onSubmit={event => {
     event.preventDefault();
     void action.perform(async () => {
       await api.write('PUT',path + '/computer',{computerId:selected || null});
@@ -158,11 +184,12 @@ function PanelComputer({ device, path, api, refresh, reload }: Props & { device:
       reload();
     },'Computador selecionado.');
   }}>
-    <h3>Tela Computador</h3>
+    <h3>Computador e Mídia</h3>
+    <p className="muted">Escolha o PC usado pelas telas de fábrica Computador e Mídia.</p>
     <ActionFeedback action={action} />
     <ErrorNotice error={primary.error ?? computers.error} />
     {device.capabilities.computerMonitor !== true && <small>Atualize o firmware do ESP para ativar as leituras na tela de fábrica.</small>}
-    <label>Computador monitorado
+    <label>Computador
       <select value={selected} onChange={event => setDraft(event.target.value)} disabled={!primary.value || action.busy}>
         <option value="">Nenhum</option>
         {selected && !active.some(item => item.id === selected) && <option value={selected} disabled>Computador indisponível</option>}
@@ -170,8 +197,12 @@ function PanelComputer({ device, path, api, refresh, reload }: Props & { device:
       </select>
     </label>
     {active.length === 0 && computers.value && <small>Conecte o agente e aprove o pedido em <a href="#pareamento">Pareamento</a>.</small>}
-    <button disabled={action.busy || !primary.value || (selected
-      ? !active.some(item => item.id === selected) : draft === undefined)}>Salvar computador</button>
+    <div className="actions">
+      <button type="submit" className="primary" disabled={action.busy || !primary.value || (selected
+        ? !active.some(item => item.id === selected) : draft === undefined)}>Salvar computador</button>
+      {savedComputer && selected === savedComputer.id &&
+        <a href={entityPath('#computadores', savedComputer.id)}>Configurar permissões de mídia e áudio</a>}
+    </div>
   </form>;
 }
 
@@ -183,9 +214,10 @@ function ComputerMetrics({ device, path, api, refresh, reload }: Props & { devic
   const action = useAction();
   const current = draft ?? permissions.value;
   const candidates = panels.value?.filter(entry => entry.state !== 'revoked');
+  const allowed = candidates?.filter(panel => current?.allowedPanels.includes(panel.id));
   const visible = inventory.value?.items ?? [];
   return <div className="detail-section stack">
-    <h3>Métricas do computador</h3>
+    <h3>Métricas e controles do computador</h3>
     <ErrorNotice error={permissions.error ?? panels.error ?? inventory.error} />
     <ActionFeedback action={action} />
     {!current && permissions.pending && <Loading />}
@@ -200,7 +232,7 @@ function ComputerMetrics({ device, path, api, refresh, reload }: Props & { devic
     }}>
       <label className="editor-check"><input type="checkbox" checked={current.metricsEnabled} disabled={action.busy}
         onChange={event => setDraft({ ...current, metricsEnabled: event.target.checked })} /> Receber métricas no servidor</label>
-      <fieldset disabled={!current.metricsEnabled || action.busy}>
+      <fieldset className="device-permissions inset" disabled={!current.metricsEnabled || action.busy}>
         <legend>Painéis autorizados a receber métricas</legend>
         {candidates?.map(panel => <label key={panel.id} className="editor-check">
           <input type="checkbox" checked={current.allowedPanels.includes(panel.id)} onChange={event => setDraft({
@@ -210,12 +242,27 @@ function ComputerMetrics({ device, path, api, refresh, reload }: Props & { devic
         </label>)}
         {candidates?.length === 0 && <small>Nenhum painel ativo.</small>}
       </fieldset>
-      <button type="submit" disabled={action.busy || !draft || (draft.metricsEnabled === permissions.value?.metricsEnabled &&
-        draft.allowedPanels.length === permissions.value?.allowedPanels.length &&
-        draft.allowedPanels.every(id => permissions.value?.allowedPanels.includes(id)))}>Salvar permissões</button>
+      {candidates?.length ? <small>Marque o painel acima para escolher os comandos de mídia e áudio que ele pode enviar.</small> : null}
+      {allowed?.map(panel => {
+        const grants = (current.commandPermissions ?? []).filter(grant => grant.panelId !== panel.id);
+        const selected = current.commandPermissions?.find(grant => grant.panelId === panel.id)?.commands ?? [];
+        return <fieldset key={panel.id} className="device-permissions inset" disabled={!current.metricsEnabled || action.busy}>
+          <legend>Controle de mídia e áudio · {panel.name}</legend>
+          <div className="command-checks">
+            {Object.entries(pcControlLabels).map(([command,label]) => <label className="editor-check" key={command}>
+              <input type="checkbox" checked={selected.includes(command)} onChange={event => {
+                const commands = event.target.checked ? [...selected,command] : selected.filter(value => value !== command);
+                setDraft({...current,commandPermissions:commands.length ? [...grants,{panelId:panel.id,commands}] : grants});
+              }} /> {label}
+            </label>)}
+          </div>
+          <small>Habilite também os controles correspondentes no NexaPanel Agent deste PC.</small>
+        </fieldset>;
+      })}
+      <button type="submit" className="primary" disabled={action.busy || !draft}>Salvar permissões</button>
     </form>}
     {permissions.value?.metricsEnabled && permissions.value.allowedPanels.length > 0 && <p className="muted">
-      Escolha o PC da tela de fábrica em <a href="#paineis">Painéis → Tela Computador</a>.
+      Escolha o PC das telas de fábrica na seção <strong>Computador e Mídia</strong> dos <a href="#paineis">detalhes do painel</a>.
     </p>}
     <h4>Métricas anunciadas</h4>
     {visible.length ? <ul className="rows">
@@ -234,6 +281,12 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
   const { value: device, pending, error } = useResource<Device>(api, path, refresh);
   const action = useAction();
   const restore = useAction();
+  const detail = useRef<HTMLElement>(null);
+  const loaded = Boolean(device || error);
+  useEffect(() => {
+    if (loaded) detail.current?.focus();
+  }, [loaded]);
+
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = String(new FormData(event.currentTarget).get('name')).trim();
@@ -243,7 +296,7 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
       reload();
     }, 'Nome atualizado.');
   }
-  return <section className="panel detail" aria-label="Detalhes do dispositivo">
+  return <section ref={detail} tabIndex={-1} className="panel detail" aria-label="Detalhes do dispositivo">
     <div className="panel-heading"><h2>{device?.name ?? 'Detalhes'}</h2>
       <button type="button" onClick={onClose}>Fechar detalhes</button></div>
     <ErrorNotice error={error} />
@@ -254,16 +307,11 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
         <div><dt>{device.kind === 'panel' ? 'Firmware' : 'Versão do agente'}</dt><dd>{device.appVersion ?? 'Não informada'}</dd></div>
         <div><dt>Última atividade</dt><dd>{device.lastSeenAt ? formatDate(device.lastSeenAt) : 'Ainda sem registro'}</dd></div>
       </dl>
-      <div className="detail-section">
-        <h3>Capacidades</h3>
-        {Object.keys(device.capabilities).length === 0 ? <p className="muted">Aguardando informações do dispositivo.</p>
-          : <dl className="details">{Object.entries(device.capabilities).sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) =>
-            <div key={name}><dt>{capabilityNames[name] ?? name}</dt><dd>{capabilityValue(value)}</dd></div>)}</dl>}
-      </div>
+      {device.kind === 'panel' && device.state !== 'revoked' && <PanelComputer {...{device,path,api,refresh,reload}} />}
       {device.kind === 'agent' && device.state !== 'revoked' && <ComputerMetrics key={device.id} {...{device,path,api,refresh,reload}} />}
+      <DeviceCapabilities capabilities={device.capabilities} />
       {device.kind === 'panel' && <div className="detail-section stack">
         <h3>Configuração do painel</h3>
-        {device.state !== 'revoked' && device.capabilities.snapshots === true && <PanelComputer {...{device,path,api,refresh,reload}} />}
         <PanelLayoutStatus {...{ device, api, refresh }} />
         {device.capabilities.snapshots === true && <PanelPages {...{ device, path, api, reload }} />}
         {device.state !== 'revoked' && (device.capabilities.snapshots === true ? <AssignRevision {...{ device, path, api, refresh, reload }} />
@@ -302,10 +350,10 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
   </section>;
 }
 
-export function Devices({ kind, api, refresh, reload }: Props & { kind: Device['kind'] }) {
+export function Devices({ kind, selected, api, refresh, reload }: Props & { kind: Device['kind']; selected: string }) {
   const [offset, setOffset] = useState(0);
-  const [selected, setSelected] = useState('');
   const base = kind === 'panel' ? '/panels' : '/computers';
+  const page = kind === 'panel' ? '#paineis' : '#computadores';
   const data = useResource<List<Device>>(api, listPath(base, offset), refresh);
   return <div className="stack">
     <section className="panel" aria-label="Dispositivos cadastrados">
@@ -317,8 +365,8 @@ export function Devices({ kind, api, refresh, reload }: Props & { kind: Device['
         </Empty> : <div className="table-wrap" tabIndex={0} role="region" aria-label="Tabela de dispositivos">
           <table><thead><tr><th scope="col">Dispositivo</th><th scope="col">Estado</th><th scope="col">Versão</th></tr></thead>
             <tbody>{data.value.items.map(device => <tr key={device.id}>
-              <td><button type="button" className="link-button" aria-pressed={selected === device.id}
-                onClick={() => setSelected(device.id)}>{device.name}</button></td>
+              <td><a className="link-button device-link" aria-current={selected === device.id ? 'location' : undefined}
+                href={entityPath(page, device.id)}>{device.name}</a></td>
               <td><DeviceStatus state={device.state} /></td><td>{device.appVersion ?? '—'}</td>
             </tr>)}</tbody></table>
         </div>}
@@ -326,6 +374,6 @@ export function Devices({ kind, api, refresh, reload }: Props & { kind: Device['
       </>}
     </section>
     {selected && <DeviceDetails key={selected} path={entityPath(base, selected)} {...{ api, refresh, reload }}
-      onClose={() => setSelected('')} />}
+      onClose={() => { window.location.hash = page; }} />}
   </div>;
 }

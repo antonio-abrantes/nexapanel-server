@@ -72,6 +72,11 @@ const migrations = [
     sql: "CREATE TABLE panel_computers (panel_id TEXT PRIMARY KEY REFERENCES devices(id), " +
       "computer_id TEXT REFERENCES devices(id));",
   },
+  {
+    version: 12,
+    sql: "CREATE TABLE agent_command_permissions (computer_id TEXT NOT NULL REFERENCES devices(id), " +
+      "panel_id TEXT NOT NULL REFERENCES devices(id), command TEXT NOT NULL, PRIMARY KEY(computer_id,panel_id,command));",
+  },
 ];
 
 export function transaction<T>(db: DatabaseSync, work: () => T): T {

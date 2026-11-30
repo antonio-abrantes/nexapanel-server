@@ -84,8 +84,18 @@ dt, .muted { color: var(--muted); }
 .detail-section { border-top: 1px solid var(--border); padding-top: 1rem; }
 .details { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .8rem; }
 .details > div { padding: .58rem .68rem; min-width: 0; }
-.details dd { margin-top: .25rem; overflow-wrap: anywhere; }
+.details dt, .details dd { overflow-wrap: anywhere; }
+.details dd { margin-top: .25rem; }
 .inset { display: grid; gap: .25rem; padding: .8rem; border: 1px solid var(--border); border-radius: .48rem; background: var(--inset); }
+.device-capabilities { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .55rem; }
+.device-capabilities > div { align-content: start; }
+.device-capabilities dt { font-size: .86rem; }
+.device-capabilities dd { margin-top: 0; font-weight: 550; }
+.capability-list { grid-column: 1 / -1; }
+.device-permissions legend { padding-inline: .35rem; font-weight: 600; overflow-wrap: anywhere; }
+.device-permissions small { display: block; margin-top: .65rem; }
+.command-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .45rem .8rem; }
+.device-permissions .editor-check input { flex-shrink: 0; }
 .table-wrap { overflow: auto; border-radius: .7rem; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th, td { padding: .7rem 1rem; }
@@ -116,6 +126,9 @@ tbody tr { border-top: 1px solid var(--border); }
   border-color: transparent; background: transparent; padding-inline: .45rem; white-space: normal;
   text-align: left; overflow-wrap: anywhere; color: var(--accent); font-weight: 600;
 }
+.device-link { display: inline-block; border: 1px solid transparent; border-radius: .48rem; padding-block: .32rem; text-decoration: none; }
+.device-link:hover { text-decoration: underline; }
+.device-link[aria-current] { border-color: #73b990; background: #26382c; }
 .badge {
   display: inline-flex; align-items: center; gap: .33rem; min-height: 1.7rem;
   padding: .1rem .55rem; border: 1px solid currentColor; border-radius: 2rem; font-size: .8rem; white-space: nowrap;
