@@ -1,0 +1,28 @@
+services:
+  server:
+    image: "${NEXAPANEL_IMAGE:?Defina NEXAPANEL_IMAGE no arquivo .env}"
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    environment:
+      NEXAPANEL_HOST: 0.0.0.0
+      NEXAPANEL_PORT: "8787"
+      NEXAPANEL_DATA_DIR: /app/.data
+      NEXAPANEL_TLS_CERT: /run/nexapanel-tls/fullchain.pem
+      NEXAPANEL_TLS_KEY: /run/nexapanel-tls/privkey.pem
+      NEXAPANEL_SETUP_TOKEN: ${NEXAPANEL_SETUP_TOKEN:-}
+      NEXAPANEL_SOURCE_PRIVATE_CIDRS: ${NEXAPANEL_SOURCE_PRIVATE_CIDRS:-}
+    ports:
+      - "${NEXAPANEL_BIND_IP:-127.0.0.1}:${NEXAPANEL_PUBLIC_PORT:-8787}:8787"
+    volumes:
+      - data:/app/.data
+      - type: bind
+        source: ${NEXAPANEL_TLS_DIR:-./tls}
+        target: /run/nexapanel-tls
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  data:
