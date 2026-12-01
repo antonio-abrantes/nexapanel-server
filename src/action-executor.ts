@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ActionRegistry, ActionRow, SwitchTarget } from './action-registry.ts';
-import { SourceReadError, type createDestinationPolicy } from './http-destination.ts';
+import { SourceReadError, type createDestinationPolicy, type OutboundRequest } from './http-destination.ts';
 import { valueAtPath } from './source-field.ts';
 import { responsePrivacy } from './sources.ts';
 
@@ -74,12 +74,33 @@ function parseSwitchState(value: unknown, on = 'on', off = 'off'): SwitchTarget 
 }
 
 export function createActionExecutor(registry: ActionRegistry, policy: Policy) {
+  async function confirmHomeAssistantSwitch(read: OutboundRequest, statePath: string, target: SwitchTarget,
+                                            signal: AbortSignal): Promise<Execution> {
+    let observedState: SwitchTarget | undefined;
+    let intervalMs = 300;
+    try {
+      while (!signal.aborted) {
+        const reading = await policy.exchange(read,signal);
+        if (reading.status < 200 || reading.status >= 300) {
+          return {...httpFailure(reading.status),status:'uncertain',observedState};
+        }
+        const state = parseSwitchState(valueAtPath(reading.json,statePath));
+        if (state === target) return {status:'confirmed_by_destination',observedState:state};
+        observedState = state ?? observedState;
+        await delay(intervalMs,undefined,{signal});
+        intervalMs = Math.min(intervalMs * 2,1000);
+      }
+    } catch (error) {
+      if (!signal.aborted) return {...failure(error,signal),status:'uncertain',observedState};
+    }
+    return {status:'uncertain',code:observedState ? 'unexpected_state' : 'state_unconfirmed',observedState};
+  }
+
   async function execute(row: ActionRow, stopped: AbortSignal, target?: SwitchTarget) {
     const config = registry.secret(row);
     const signal = AbortSignal.any([stopped,AbortSignal.timeout(row.timeout_ms)]);
     let execution: Execution;
     let speech: string | undefined;
-    let readingAfterCommand = false;
     try {
       const request = target ? config.switch![target] : config.request!;
       const {status,json} = await policy.exchange(request,signal);
@@ -89,13 +110,15 @@ export function createActionExecutor(registry: ActionRegistry, policy: Policy) {
         const settings = config.switch;
         const success = settings.successPath ? valueAtPath(json,settings.successPath) : true;
         if (success === false) return {execution:{status:'failed',code:'destination_error'} as Execution};
-        readingAfterCommand = Boolean(settings.read);
-        const reading = settings.read ? await policy.exchange(settings.read,signal) : {status,json};
-        const observedState = reading.status >= 200 && reading.status < 300 && success === true
-          ? parseSwitchState(valueAtPath(reading.json,settings.statePath),settings.onValue,settings.offValue) : undefined;
-        execution = observedState === target ? {status:'confirmed_by_destination',observedState} :
-          observedState ? {status:'failed',code:'unexpected_state',observedState} :
-          {status:'uncertain',code:'state_unconfirmed'};
+        if (settings.read) {
+          execution = await confirmHomeAssistantSwitch(settings.read,settings.statePath,target,signal);
+        } else {
+          const observedState = success === true
+            ? parseSwitchState(valueAtPath(json,settings.statePath),settings.onValue,settings.offValue) : undefined;
+          execution = observedState === target ? {status:'confirmed_by_destination',observedState} :
+            observedState ? {status:'failed',code:'unexpected_state',observedState} :
+            {status:'uncertain',code:'state_unconfirmed'};
+        }
       } else if (row.kind === 'webhook') {
         const path = config.resultTextPath;
         const privacy = responsePrivacy(request);
@@ -111,7 +134,6 @@ export function createActionExecutor(registry: ActionRegistry, policy: Policy) {
       }
     } catch (error) {
       execution = failure(error,signal);
-      if (readingAfterCommand) execution.status = 'uncertain';
     }
     return {execution,notification:config.notification,speech};
   }

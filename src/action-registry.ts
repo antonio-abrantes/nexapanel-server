@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { validateHeaderValue } from 'node:http';
 import { HttpError } from './contracts.ts';
 import { openSecret, sealSecret, transaction } from './database.ts';
+import { checkAutomationCapacity } from './factory-automations.ts';
 import { destinationUrl, type OutboundRequest } from './http-destination.ts';
 import { readHeaders } from './sources.ts';
 
@@ -26,6 +27,7 @@ type State = { request?: OutboundRequest; notification?: Voice; resultTextPath?:
 export type ActionRow = {
   id: string; name: string; kind: Input['kind']; version: number; enabled: number; confirmation: number;
   allowed_panels: string; timeout_ms: number; encrypted: Uint8Array; mode: NonNullable<Input['mode']>;
+  show_in_automations: number;
 };
 
 function webhookRequest({url,method,headers,body}: Hook, previous?: OutboundRequest): OutboundRequest {
@@ -106,6 +108,7 @@ export function createActionRegistry(db: DatabaseSync, key: Buffer) {
     return {
       id:row.id,name:row.name,kind:row.kind,mode:row.mode,version:row.version,enabled:Boolean(row.enabled),
       confirmationRequired:Boolean(row.confirmation),allowedPanelIds:JSON.parse(row.allowed_panels) as string[],
+      showInAutomations:Boolean(row.show_in_automations),
       timeoutMs:row.timeout_ms,origin:new URL(request.url).origin,method:request.method,
       hasNotification:Boolean(config.notification),
       switchState:observed ? {value:observed.value,observedAt:new Date(observed.observed_at).toISOString()} : null,
@@ -200,17 +203,28 @@ export function createActionRegistry(db: DatabaseSync, key: Buffer) {
       const actionId = old?.id ?? randomUUID();
       const next = (old?.version ?? 0)+1;
       const encrypted = sealSecret(key,'action:'+actionId,Buffer.from(JSON.stringify(state)));
-      db.prepare('INSERT INTO actions VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,' +
+      db.prepare('INSERT INTO actions (id,name,kind,version,enabled,confirmation,allowed_panels,timeout_ms,encrypted,mode) ' +
+        'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,' +
         'version=excluded.version,enabled=excluded.enabled,confirmation=excluded.confirmation,allowed_panels=excluded.allowed_panels,' +
         'timeout_ms=excluded.timeout_ms,encrypted=excluded.encrypted,mode=excluded.mode')
         .run(actionId,name,input.kind,next,Number(input.enabled),Number(input.confirmationRequired),
           permissions,input.timeoutMs,encrypted,mode);
+      if (old?.show_in_automations && input.enabled) checkAutomationCapacity(db,input.allowedPanelIds);
       if (old) {
         if (sameKind && mode === 'switch' && JSON.stringify(previous?.switch) === JSON.stringify(state.switch) && input.enabled) {
           db.prepare('UPDATE action_states SET version=? WHERE action_id=? AND version=?').run(next,actionId,old.version);
         } else db.prepare('DELETE FROM action_states WHERE action_id=?').run(actionId);
       }
       return view(requireAction(actionId));
+    });
+  }
+  function setAutomationVisibility(id: string, version: number, visible: boolean) {
+    return transaction(db,() => {
+      const action = requireAction(id);
+      if (action.version !== version) throw new HttpError(412,'edit_conflict','A ação mudou. Atualize a lista.');
+      db.prepare('UPDATE actions SET show_in_automations=? WHERE id=?').run(Number(visible),id);
+      if (visible && action.enabled) checkAutomationCapacity(db,JSON.parse(action.allowed_panels));
+      return view({...action,show_in_automations:Number(visible)});
     });
   }
   function remove(id: string, version: number) {
@@ -225,7 +239,7 @@ export function createActionRegistry(db: DatabaseSync, key: Buffer) {
       db.prepare('DELETE FROM actions WHERE id=?').run(id);
     });
   }
-  return {find,secret,save,remove,view,details,requireAction,state,remember,list:() =>
+  return {find,secret,save,remove,setAutomationVisibility,view,details,requireAction,state,remember,list:() =>
     (db.prepare('SELECT * FROM actions ORDER BY name COLLATE NOCASE,id').all() as ActionRow[]).map(view)};
 }
 

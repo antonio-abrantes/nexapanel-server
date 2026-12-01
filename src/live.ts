@@ -8,6 +8,7 @@ import { authenticate, bearer, type Session } from './auth.ts';
 import type { Clock, ClockMetrics } from './clock.ts';
 import { assertContract, HttpError } from './contracts.ts';
 import { agentMetricsEnabled, panelComputer, requireDevice, snapshotRef, type Kind } from './devices.ts';
+import { factoryAutomationProfile, factoryAutomationSnapshot, factorySwitchSourcePrefix } from './factory-automations.ts';
 import { confirmApplied, isPanelLayout, readRevision, recordRejection, type SnapshotRef } from './profiles.ts';
 import { createAgentMetrics, metricSubscriptions, panelComputerSource, switchMetric, switchSourcePrefix, type LogicalBatch, type Metric, type Subscription } from './metrics.ts';
 import { allowedPcCommands, createPcCommands, mediaMetrics, type PcRequest } from './pc-commands.ts';
@@ -27,6 +28,8 @@ type Connection = {
   computerControls?: boolean; commands: Set<string>; mediaSources: Map<string,Set<string>>;
   sentCommandAccess: Map<string,{computerId: string | null; signature: string}>;
   reference?: SnapshotRef;
+  factoryAutomations: boolean;
+  automations?: {reference: SnapshotRef; bindings: Map<string,Subscription[]>};
   subscriptions: Map<string,Subscription[]>;
   sentMetrics: Map<string,{signature: string; metric: Metric}>;
 };
@@ -88,6 +91,23 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
     if (!connection?.snapshots) return;
     const target = reference ?? snapshotRef(db,id,'desired');
     if (target && (connection.layoutModes || !isPanelLayout(target.profileId))) send(connection,'snapshot.available',target);
+  }
+
+  function announceAutomations(connection: Connection) {
+    if (!connection.snapshots || !connection.factoryAutomations) return;
+    const {reference,layout} = factoryAutomationSnapshot(db,connection.id);
+    if (connection.automations?.reference.snapshotHash === reference.snapshotHash) return;
+    const bindings = new Map<string,Subscription[]>();
+    for (const widget of layout.pages[0].widgets) {
+      if (widget.binding) bindings.set(widget.binding.sourceId,[widget.binding]);
+    }
+    connection.automations = {reference,bindings};
+    connection.sentMetrics.clear();
+    send(connection,'snapshot.available',reference);
+  }
+
+  function refreshAutomations() {
+    for (const connection of connected.values()) announceAutomations(connection);
   }
 
   function sendClock(connection: Connection, metrics: ClockMetrics) {
@@ -177,6 +197,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
         .map(value => [value.key,value]))
       : undefined;
     const subscriptions = new Map(connection.subscriptions);
+    for (const [id,bindings] of connection.automations?.bindings ?? []) subscriptions.set(id,bindings);
     subscriptions.delete(panelComputerSource);
     if (monitor) subscriptions.set(panelComputerSource,[...monitor.keys()].map(metric => ({sourceId:panelComputerSource,metric})));
     for (const sourceId of connection.mediaSources.keys()) {
@@ -203,6 +224,8 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
           ? mediaMetrics.some(metric => metric === binding.metric)
             ? agentMetrics.read(computerId ?? sourceId,binding,now,!!computerId && permitted.has(computerId))
             : [monitor?.get(binding.metric)]
+          : sourceId.startsWith(factorySwitchSourcePrefix) && binding.metric === switchMetric
+          ? actions.readState(connection.id,connection.automations?.reference,sourceId,now)
           : sourceId.startsWith(switchSourcePrefix) && binding.metric === switchMetric
           ? actions.readState(connection.id,connection.reference,sourceId,now)
           : binding.metric.startsWith('http.') ? sources.read(sourceId,binding,now)
@@ -311,6 +334,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       const metrics = clock.metrics();
       if (metrics) sendClock(connection,metrics);
       announce(connection.id);
+      announceAutomations(connection);
       return;
     }
 
@@ -353,7 +377,8 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
         break;
       case 'action.request':
       case 'action.confirm': {
-        if (!connection.snapshots) { send(connection,'error',{ code:'forbidden' }); break; }
+        if (!connection.snapshots || (message.payload.profileId === factoryAutomationProfile(connection.id) &&
+            !connection.factoryAutomations)) { send(connection,'error',{ code:'forbidden' }); break; }
         let sent = '';
         actions.handle(connection.id,connection.sessionId,message.payload,result => {
           const signature = JSON.stringify([result.execution,result.confirmationId]);
@@ -417,6 +442,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       lastSeen:Date.now(),updated:0,heartbeat:0,maxBytes:wsMessageBytes,snapshots:false,layoutModes:false,
       logicalLimit:catalog.limits.logicalProcessors,subscriptions:new Map(),sentMetrics:new Map(),
       commands:new Set(),mediaSources:new Map(),sentCommandAccess:new Map(),
+      factoryAutomations:kind === 'panel' && request.headers['x-nexapanel-factory-automations'] === '1',
     } as Connection;
     connection.transport = createTransport(socket,(text,bytes) => {
       try { processMessage(connection,text,bytes); }
@@ -458,7 +484,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
   ticker.unref();
 
   return {
-    upgrade,stream,announce,notify,revoke,publishClock,
+    upgrade,stream,announce,refreshAutomations,notify,revoke,publishClock,
     agentInventory: (id: string) => agentMetrics.inventory(id,Date.now()),
     clearAgentMetrics: (id: string) => {
       if (connected.get(id)?.kind === 'agent') agentMetrics.connect(id);

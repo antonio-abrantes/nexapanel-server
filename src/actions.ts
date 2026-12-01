@@ -5,6 +5,7 @@ import type { ActionRegistry, ActionRow, SwitchTarget } from './action-registry.
 import { HttpError } from './contracts.ts';
 import { transaction } from './database.ts';
 import { snapshotRef } from './devices.ts';
+import { factoryAutomationProfile, factoryAutomationSnapshot, factorySwitchSourcePrefix } from './factory-automations.ts';
 import type { createDestinationPolicy } from './http-destination.ts';
 import { switchMetric, switchSourcePrefix, type Metric } from './metrics.ts';
 import { publishedActionVersion, type SnapshotRef } from './profiles.ts';
@@ -79,9 +80,17 @@ export function createActions(db: DatabaseSync, registry: ActionRegistry, policy
   sweep();
 
   function authorize(panel: string, intent: SnapshotRef & {actionId: string}): ActionRow | Execution {
+    const action = registry.find(intent.actionId);
+    if (intent.profileId === factoryAutomationProfile(panel)) {
+      if (!action?.show_in_automations) return {status:'unavailable',code:'not_assigned'};
+      if (!action.enabled || !JSON.parse(action.allowed_panels).includes(panel)) {
+        return {status:'unavailable',code:'forbidden'};
+      }
+      return sameSnapshot(factoryAutomationSnapshot(db,panel).reference,intent)
+        ? action : {status:'unavailable',code:'stale_revision'};
+    }
     const desired = snapshotRef(db,panel,'desired');
     const applied = snapshotRef(db,panel,'applied');
-    const action = registry.find(intent.actionId);
     if (!sameSnapshot(desired,intent) || !sameSnapshot(applied,intent)) {
       return {status:'unavailable',code:'stale_revision'};
     }
@@ -222,7 +231,8 @@ export function createActions(db: DatabaseSync, registry: ActionRegistry, policy
 
   function readState(panel: string, reference: SnapshotRef | undefined, sourceId: string, now: number): Metric[] {
     if (!reference) return [];
-    const actionId = sourceId.slice(switchSourcePrefix.length);
+    const prefix = reference.profileId === factoryAutomationProfile(panel) ? factorySwitchSourcePrefix : switchSourcePrefix;
+    const actionId = sourceId.slice(prefix.length);
     const action = authorize(panel,{...reference,actionId});
     if ('status' in action || action.mode !== 'switch') return [];
     const observed = registry.state(action.id,action.version);

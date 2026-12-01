@@ -317,6 +317,7 @@ export function Actions({ api, refresh, reload }: { api: AdminApi; refresh: numb
   const [testId, setTestId] = useState<string>();
   const testAction = useAction();
   const removal = useAction();
+  const automation = useAction();
   const actions = useResource<{ items: RemoteAction[] }>(api, '/actions', refresh);
   const panels = useResource(api, '/panels', refresh, loadDevices);
   const history = useResource<List<ActionExecution>>(api, '/action-executions?limit=10', refresh);
@@ -348,6 +349,14 @@ export function Actions({ api, refresh, reload }: { api: AdminApi; refresh: numb
       reload();
     }, 'Ação excluída.');
   }
+  function toggleAutomation(item: RemoteAction) {
+    setNotice('');
+    const visible = !item.showInAutomations;
+    void automation.perform(async () => {
+      await api.write('PUT', entityPath('/actions', item.id) + '/automation', visible, '"' + item.version + '"');
+      reload();
+    }, visible ? 'Atalho adicionado à tela Automações dos painéis autorizados.' : 'Atalho removido da tela Automações.');
+  }
   function test(item: RemoteAction, targetState?: SwitchTarget) {
     const command = targetState ? '“' + targetLabels[targetState] + '” em ' : '';
     if (!window.confirm('Enviar ' + command + '“' + item.name + '” para o destino configurado agora?')) return;
@@ -364,19 +373,23 @@ export function Actions({ api, refresh, reload }: { api: AdminApi; refresh: numb
     <ErrorNotice error={actions.error ?? panels.error} />
     <ActionFeedback action={testAction} />
     <ActionFeedback action={removal} />
+    <ActionFeedback action={automation} />
     <div className="actions"><button type="button" className="primary" disabled={Boolean(selected) || removal.busy} onClick={() => {
       setNotice(''); setSelected('new');
     }}>Nova ação</button></div>
     {selected === 'new' && <ActionForm {...form} />}
     {selected && selected !== 'new' && <EditAction key={selected.id} item={selected} {...form} />}
     {actions.pending && !actions.value && <Loading />}
-    {actions.value && !registered.length && <Empty title="Nenhuma ação cadastrada">Crie uma ação para vinculá-la a um botão no editor de perfis.</Empty>}
+    {actions.value && !registered.length && <Empty title="Nenhuma ação cadastrada">Cadastre uma ação para adicioná-la à tela Automações do ESP.</Empty>}
     {registered.map(item => <section className="panel detail stack" key={item.id}>
       <div className="panel-heading">
         <div><h2>{item.name}</h2><small>{kindNames[item.kind]} · {
           item.kind === 'home_assistant' ? homeAssistantModes[item.mode] : item.mode === 'switch' ? 'Ligar / desligar' : item.method
         } · {item.origin}</small></div>
         <div className="actions">
+          <button type="button" disabled={Boolean(selected) || removal.busy || automation.busy || actions.pending ||
+            (!item.showInAutomations && (!item.enabled || !item.allowedPanelIds.length))}
+            onClick={() => toggleAutomation(item)}>{item.showInAutomations ? 'Remover de Automações' : 'Mostrar em Automações'}</button>
           <button type="button" aria-expanded={historyId === item.id} aria-controls={'historico-acao-' + item.id}
             onClick={() => setHistoryId(current => current === item.id ? undefined : item.id)}>Ver histórico</button>
           <button type="button" disabled={Boolean(selected) || removal.busy} onClick={() => { setNotice(''); setSelected(item); }}>Editar ação</button>
@@ -387,6 +400,10 @@ export function Actions({ api, refresh, reload }: { api: AdminApi; refresh: numb
       <div className="actions">
         <StateBadge tone={item.enabled ? 'good' : 'muted'}>{item.enabled ? 'Habilitada' : 'Desabilitada'}</StateBadge>
         <small>{item.allowedPanelIds.length} {item.allowedPanelIds.length === 1 ? 'painel autorizado' : 'painéis autorizados'}</small>
+        {item.showInAutomations && <small>{item.enabled && item.allowedPanelIds.length ?
+          'Vinculada à tela Automações' : 'Atalho oculto até habilitar a ação e autorizar um painel'}</small>}
+        {!item.showInAutomations && item.enabled && !item.allowedPanelIds.length &&
+          <small>Autorize um painel em Editar ação para criar o atalho.</small>}
         {item.confirmationRequired && <small>Confirmação no painel</small>}
         {item.hasNotification && <small>Resposta falada</small>}
       </div>

@@ -14,6 +14,7 @@ import {
   getPairingStatus, listPairings, panelComputer, readAgentPermissions, requireDevice, revokeDevice, selectPanelComputer,
   snapshotRef, updateAgentPermissions, type Kind,
 } from './devices.ts';
+import { factoryAutomationSnapshot } from './factory-automations.ts';
 import type { Live } from './live.ts';
 import type { Sources } from './sources.ts';
 import {
@@ -245,11 +246,21 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
   route('PUT','/api/v1/actions/:id','write',async context => {
     const version = actionVersion(context.request);
     const saved = registry.save(await input(context,'AdminActionSave',110000),context.params.id,version);
+    live.refreshAutomations();
     live.notify('action.changed',{id:saved.id});
     respond(context.response,200,saved);
   });
+  route('PUT','/api/v1/actions/:id/automation','write',async ({request,response,params}) => {
+    const visible = await readJson(request,256);
+    if (typeof visible !== 'boolean') throw new HttpError(400,'invalid_input','Informe se a ação aparece em Automações.');
+    const saved = registry.setAutomationVisibility(params.id,actionVersion(request),visible);
+    live.refreshAutomations();
+    live.notify('action.changed',{id:saved.id});
+    respond(response,200,saved);
+  });
   route('DELETE','/api/v1/actions/:id','write',({request,response,params}) => {
     registry.remove(params.id,actionVersion(request));
+    live.refreshAutomations();
     live.notify('action.changed',{id:params.id});
     respond(response,204);
   });
@@ -442,10 +453,12 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
     live.notify('device.changed',{id:params.id});
     respond(response,200,snapshot);
   });
-  route('GET','/api/v1/panels/:id/snapshot','device',({request,response,params}) => {
+  route('GET','/api/v1/panels/:id/snapshot','device',({request,response,params,path}) => {
     const panel = requireDevice(db,bearer(request.headers.authorization),'panel');
     if (panel.id !== params.id) throw new HttpError(403,'forbidden','Credencial de outro painel.');
-    const snapshot = readAssignedSnapshot(db,panel.id);
+    const automation = path.searchParams.get('view') === 'automations' ? factoryAutomationSnapshot(db,panel.id) : undefined;
+    const snapshot = automation
+      ? {bytes:automation.bytes,etag:'"'+automation.reference.snapshotHash+'"'} : readAssignedSnapshot(db,panel.id);
     response.setHeader('ETag',snapshot.etag);
     if (matchEtag(request.headers['if-none-match'],snapshot.etag)) {
       respond(response,304);

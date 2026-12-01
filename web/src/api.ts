@@ -65,6 +65,7 @@ export type RemoteAction = {
   id: string; name: string; kind: 'webhook' | 'home_assistant'; version: number; enabled: boolean;
   confirmationRequired: boolean; allowedPanelIds: string[]; timeoutMs: number; origin: string; method: string;
   hasNotification: boolean;
+  showInAutomations: boolean;
   mode: 'trigger' | 'switch';
   switchState: {value: SwitchTarget; observedAt: string} | null;
 };

@@ -77,6 +77,10 @@ const migrations = [
     sql: "CREATE TABLE agent_command_permissions (computer_id TEXT NOT NULL REFERENCES devices(id), " +
       "panel_id TEXT NOT NULL REFERENCES devices(id), command TEXT NOT NULL, PRIMARY KEY(computer_id,panel_id,command));",
   },
+  {
+    version: 13,
+    sql: "ALTER TABLE actions ADD COLUMN show_in_automations INTEGER NOT NULL DEFAULT 0 CHECK(show_in_automations IN (0,1));",
+  },
 ];
 
 export function transaction<T>(db: DatabaseSync, work: () => T): T {
