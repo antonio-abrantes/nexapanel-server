@@ -11,6 +11,7 @@ import { agentMetricsEnabled, panelComputer, requireDevice, snapshotRef, type Ki
 import { factoryAutomationProfile, factoryAutomationSnapshot, factorySwitchSourcePrefix } from './factory-automations.ts';
 import { confirmApplied, isPanelLayout, readRevision, recordRejection, type SnapshotRef } from './profiles.ts';
 import { createAgentMetrics, metricSubscriptions, panelComputerSource, switchMetric, switchSourcePrefix, type LogicalBatch, type Metric, type Subscription } from './metrics.ts';
+import { advertisedThemes, panelAppearance, rememberThemes, reportPanelAppearance } from './panel-appearance.ts';
 import { allowedPcCommands, createPcCommands, mediaMetrics, type PcRequest } from './pc-commands.ts';
 import type { Sources } from './sources.ts';
 import { createTransport, handshakeKey } from './ws-transport.ts';
@@ -29,6 +30,7 @@ type Connection = {
   sentCommandAccess: Map<string,{computerId: string | null; signature: string}>;
   reference?: SnapshotRef;
   factoryAutomations: boolean;
+  themes: string[];
   automations?: {reference: SnapshotRef; bindings: Map<string,Subscription[]>};
   subscriptions: Map<string,Subscription[]>;
   sentMetrics: Map<string,{signature: string; metric: Metric}>;
@@ -283,6 +285,13 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
     }
   }
 
+  function announceAppearance(id: string) {
+    const connection = connected.get(id);
+    if (!connection?.themes.length) return;
+    const {themeId,revision} = panelAppearance(db,id);
+    send(connection,'appearance.set',{themeId,revision});
+  }
+
   function processMessage(connection: Connection, text: string, bytes: number) {
     let message: Envelope;
     try { message = JSON.parse(text); }
@@ -293,7 +302,8 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       return;
     }
     try {
-      assertContract('Envelope',message);
+      const appearanceReport = message?.type === 'appearance.report' && connection.themes.length && connection.welcomed;
+      assertContract(appearanceReport ? 'AppearanceReportMessage' : 'Envelope',message);
       assertWireLimits(message,bytes,connection.maxBytes);
     } catch {
       connection.transport.finish(1008);
@@ -325,6 +335,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
         .run(JSON.stringify(payload.capabilities),JSON.stringify(payload.limits),payload.appVersion,now,connection.id);
       connection.welcomed = true;
       connected.set(connection.id,connection);
+      if (connection.kind === 'panel') rememberThemes(db,connection.id,connection.themes);
       if (connection.kind === 'agent') agentMetrics.connect(connection.id);
       if (connection.snapshots) subscribe(connection);
       if (previous) previous.transport.finish(1000);
@@ -335,6 +346,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       if (metrics) sendClock(connection,metrics);
       announce(connection.id);
       announceAutomations(connection);
+      announceAppearance(connection.id);
       return;
     }
 
@@ -390,6 +402,9 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
         });
         break;
       }
+      case 'appearance.report':
+        if (reportPanelAppearance(db,connection.id,message.payload)) notify('device.changed',{id:connection.id});
+        break;
       case 'snapshot.applied':
         if (connection.snapshots && confirmApplied(db,connection.id,message.payload)) {
           subscribe(connection,message.payload);
@@ -443,6 +458,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
       logicalLimit:catalog.limits.logicalProcessors,subscriptions:new Map(),sentMetrics:new Map(),
       commands:new Set(),mediaSources:new Map(),sentCommandAccess:new Map(),
       factoryAutomations:kind === 'panel' && request.headers['x-nexapanel-factory-automations'] === '1',
+      themes:kind === 'panel' ? advertisedThemes(request.headers['x-nexapanel-themes']) : [],
     } as Connection;
     connection.transport = createTransport(socket,(text,bytes) => {
       try { processMessage(connection,text,bytes); }
@@ -484,7 +500,7 @@ export function createLive(db: DatabaseSync, clock: Clock, sources: Sources, act
   ticker.unref();
 
   return {
-    upgrade,stream,announce,refreshAutomations,notify,revoke,publishClock,
+    upgrade,stream,announce,announceAppearance,refreshAutomations,notify,revoke,publishClock,
     agentInventory: (id: string) => agentMetrics.inventory(id,Date.now()),
     clearAgentMetrics: (id: string) => {
       if (connected.get(id)?.kind === 'agent') agentMetrics.connect(id);

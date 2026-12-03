@@ -114,6 +114,7 @@ export function exchangePairing(db: DatabaseSync, id: string, secret: string) {
     if (old) {
       db.prepare('UPDATE devices SET name=?, credential_hash=?, revoked_at=NULL, last_seen=NULL WHERE id=?')
         .run(row.name,digest(credential),deviceId);
+      if (row.kind === 'panel') db.prepare('DELETE FROM panel_appearance WHERE panel_id=?').run(deviceId);
     } else {
       db.prepare('INSERT INTO devices (id,kind,device_id,name,credential_hash,created_at) VALUES (?,?,?,?,?,?)')
         .run(deviceId,row.kind,row.device_id,row.name,digest(credential),now);
@@ -242,7 +243,10 @@ export function revokeDevice(db: DatabaseSync, id: string, kind: Kind) {
   transaction(db, () => {
     const row = findDevice(db,id,kind);
     if (kind === 'agent') db.prepare('DELETE FROM agent_permissions WHERE computer_id=?').run(id);
-    else db.prepare('DELETE FROM agent_panel_permissions WHERE panel_id=?').run(id);
+    else {
+      db.prepare('DELETE FROM agent_panel_permissions WHERE panel_id=?').run(id);
+      db.prepare('DELETE FROM panel_appearance WHERE panel_id=?').run(id);
+    }
     db.prepare('DELETE FROM agent_command_permissions WHERE computer_id=? OR panel_id=?').run(id,id);
     db.prepare('UPDATE devices SET credential_hash=NULL,revoked_at=? WHERE id=?').run(Date.now(),id);
     db.prepare("UPDATE pairings SET status='revoked' WHERE kind=? AND device_id=? AND status IN ('pending','approved')")

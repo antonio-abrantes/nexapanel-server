@@ -15,6 +15,7 @@ import {
   snapshotRef, updateAgentPermissions, type Kind,
 } from './devices.ts';
 import { factoryAutomationSnapshot } from './factory-automations.ts';
+import { panelAppearance, setPanelAppearance } from './panel-appearance.ts';
 import type { Live } from './live.ts';
 import type { Sources } from './sources.ts';
 import {
@@ -333,6 +334,17 @@ export function createHttp(config: Config, db: DatabaseSync, live: Live, allow: 
   route('GET','/api/v1/panels/:id/computer','admin',({response,params}) => {
     findDevice(db,params.id,'panel');
     respond(response,200,{computerId:panelComputer(db,params.id)});
+  });
+  route('GET','/api/v1/panels/:id/appearance','admin',({response,params}) => {
+    findDevice(db,params.id,'panel');
+    respond(response,200,panelAppearance(db,params.id));
+  });
+  route('PUT','/api/v1/panels/:id/appearance','write',async context => {
+    const {themeId} = await input(context,'PanelAppearance',256);
+    const appearance = setPanelAppearance(db,context.params.id,themeId);
+    live.announceAppearance(context.params.id);
+    live.notify('device.changed',{id:context.params.id});
+    respond(context.response,200,appearance);
   });
   route('PUT','/api/v1/panels/:id/computer','write',async context => {
     const {computerId} = await input(context,'PanelComputer');

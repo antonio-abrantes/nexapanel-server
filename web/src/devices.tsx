@@ -168,6 +168,57 @@ function PanelPages({ device, path, api, reload }: Pick<Props, 'api' | 'reload'>
   </div>;
 }
 
+const themeNames: Record<string, string> = { 'nexa-dark': 'Nexa Dark', 'terminal-crt': 'Terminal CRT' };
+type Appearance = {
+  supported: string[]; themeId: string | null; activeThemeId: string | null;
+  status: 'pending' | 'applied' | 'failed' | 'unsupported';
+};
+
+function PanelAppearance({ device, path, api, refresh, reload }: Props & { device: Device; path: string }) {
+  const resource = useResource<Appearance>(api,path + '/appearance',refresh);
+  const [draft,setDraft] = useState<string>();
+  const action = useAction();
+  const value = resource.value;
+  const selected = draft ?? value?.themeId ?? '';
+  const canSave = value && (selected === '' || value.supported.includes(selected)) &&
+    (selected !== (value.themeId ?? '') || value.status === 'failed');
+  const active = value?.activeThemeId;
+  return <form className="detail-section stack" onSubmit={event => {
+    event.preventDefault();
+    if (!canSave) return;
+    void action.perform(async () => {
+      await api.write('PUT',path + '/appearance',{themeId:selected || null});
+      setDraft(undefined);
+      reload();
+    });
+  }}>
+    <h3>Aparência</h3>
+    <ErrorNotice error={resource.error} />
+    <ActionFeedback action={action} />
+    {value?.status === 'unsupported' && <p className="muted">Conecte o ESP com um firmware que ofereça seleção de temas.</p>}
+    {value && value.status !== 'unsupported' && <>
+      <label>Tema do painel
+        <select value={selected} disabled={action.busy} onChange={event => setDraft(event.target.value)}>
+          <option value="">Usar escolha do ESP</option>
+          {selected && !value.supported.includes(selected) &&
+            <option value={selected} disabled>{themeNames[selected] ?? selected} (indisponível)</option>}
+          {value.supported.map(id => <option key={id} value={id}>{themeNames[id] ?? id}</option>)}
+        </select>
+      </label>
+      <div aria-live="polite">
+        {active && <div>Tema confirmado no ESP <strong>{themeNames[active] ?? active}</strong></div>}
+        {value.status === 'pending' && <small>{device.state === 'online'
+          ? 'Aguardando a confirmação do ESP.' : 'Pendente até o painel se reconectar.'}</small>}
+        {value.status === 'failed' && <small>O ESP informou que não conseguiu aplicar o tema.</small>}
+      </div>
+      <div className="actions">
+        <button className="primary" disabled={!canSave || action.busy}>{value.status === 'failed' &&
+          selected === (value.themeId ?? '') ? 'Tentar novamente' : 'Salvar aparência'}</button>
+      </div>
+    </>}
+  </form>;
+}
+
 function PanelComputer({ device, path, api, refresh, reload }: Props & { device: Device; path: string }) {
   const primary = useResource<{computerId: string | null}>(api, path + '/computer', refresh);
   const computers = useResource<Device[]>(api, '/computers', refresh, loadDevices);
@@ -307,7 +358,10 @@ function DeviceDetails({ path, api, refresh, reload, onClose }: Props & { path: 
         <div><dt>{device.kind === 'panel' ? 'Firmware' : 'Versão do agente'}</dt><dd>{device.appVersion ?? 'Não informada'}</dd></div>
         <div><dt>Última atividade</dt><dd>{device.lastSeenAt ? formatDate(device.lastSeenAt) : 'Ainda sem registro'}</dd></div>
       </dl>
-      {device.kind === 'panel' && device.state !== 'revoked' && <PanelComputer {...{device,path,api,refresh,reload}} />}
+      {device.kind === 'panel' && device.state !== 'revoked' && <>
+        <PanelAppearance {...{device,path,api,refresh,reload}} />
+        <PanelComputer {...{device,path,api,refresh,reload}} />
+      </>}
       {device.kind === 'agent' && device.state !== 'revoked' && <ComputerMetrics key={device.id} {...{device,path,api,refresh,reload}} />}
       <DeviceCapabilities capabilities={device.capabilities} />
       {device.kind === 'panel' && <div className="detail-section stack">

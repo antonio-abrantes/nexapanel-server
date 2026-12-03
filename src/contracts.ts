@@ -3,7 +3,29 @@ import { contractIssue } from './schema.ts';
 
 const bundle = JSON.parse(readFileSync(new URL('../contracts/v1/nexapanel.schema.json', import.meta.url), 'utf8'));
 const api = JSON.parse(readFileSync(new URL('../contracts/v1/openapi.json', import.meta.url), 'utf8'));
-const definitions = { ...bundle.$defs, ...api.components.schemas };
+const appearanceTheme = { type:'string', pattern:'^[a-z][a-z0-9-]{0,22}$', maxLength:23 };
+const appearanceReport = {
+  type:'object', additionalProperties:false, required:['revision','activeThemeId','applied'],
+  properties:{
+    revision:{type:'integer',minimum:1,maximum:4294967295},
+    activeThemeId:appearanceTheme,
+    applied:{type:'boolean'},
+  },
+};
+const definitions = {
+  ...bundle.$defs, ...api.components.schemas,
+  PanelAppearance:{
+    type:'object', additionalProperties:false, required:['themeId'],
+    properties:{themeId:{anyOf:[{ type:'null' },appearanceTheme]}},
+  },
+  AppearanceReportMessage:{
+    ...bundle.$defs.HeartbeatAckMessage,
+    properties:{
+      ...bundle.$defs.HeartbeatAckMessage.properties,
+      type:{const:'appearance.report'}, payload:appearanceReport,
+    },
+  },
+};
 
 export class HttpError extends Error {
   status: number;

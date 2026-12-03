@@ -81,6 +81,11 @@ const migrations = [
     version: 13,
     sql: "ALTER TABLE actions ADD COLUMN show_in_automations INTEGER NOT NULL DEFAULT 0 CHECK(show_in_automations IN (0,1));",
   },
+  {
+    version: 14,
+    sql: "CREATE TABLE panel_appearance (panel_id TEXT PRIMARY KEY REFERENCES devices(id), supported TEXT NOT NULL, " +
+      "theme_id TEXT, revision INTEGER NOT NULL DEFAULT 1, active_theme_id TEXT, status TEXT NOT NULL DEFAULT 'pending');",
+  },
 ];
 
 export function transaction<T>(db: DatabaseSync, work: () => T): T {
