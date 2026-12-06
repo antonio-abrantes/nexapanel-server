@@ -37,11 +37,12 @@ npm.cmd run web:build
 
 ## Configurar o acesso dos dispositivos
 
-Defina as variáveis no ambiente ou em um arquivo `.env` na raiz. Para parear pela rede, use uma URL HTTPS acessível ao painel e ao agente. O certificado deve corresponder ao nome usado na URL e ser confiável nos dispositivos.
+Defina as variáveis no ambiente ou em um arquivo `.env` na raiz. Na rede privada, abra `http://IP_DO_SERVIDOR:8787` para administrar o NexaPanel e informe a mesma URL no painel e no agente. Para usar HTTPS, configure o certificado e a chave e informe nos dispositivos uma URL que corresponda ao certificado.
 
 | Variável | Uso |
 | --- | --- |
-| `NEXAPANEL_HOST` | IP no qual o servidor escuta. Padrão `127.0.0.1`. |
+| `NEXAPANEL_HOST` | IP no qual o servidor escuta. Padrão `0.0.0.0`, ou `127.0.0.1` com `NEXAPANEL_HTTP_LAN=0`. |
+| `NEXAPANEL_HTTP_LAN` | `1` por padrão permite administração e dispositivos por HTTP em redes IPv4 privadas. `0` limita HTTP ao próprio servidor. |
 | `NEXAPANEL_PORT` | Porta do servidor. Padrão `8787`. |
 | `NEXAPANEL_TLS_CERT` e `NEXAPANEL_TLS_KEY` | Caminhos do certificado e da chave TLS. Configure os dois juntos. |
 | `NEXAPANEL_SETUP_TOKEN` | Token temporário de 32 a 256 caracteres para criar o primeiro administrador. |

@@ -134,7 +134,7 @@ function actionVersion(request: IncomingMessage) {
 
 function checkAdminOrigin(request: IncomingMessage, config: Config) {
   const host = request.headers.host ?? '';
-  if (!config.tls && (!loopback(request.socket.remoteAddress) ||
+  if (!config.tls && !config.allowHttpLan && (!loopback(request.socket.remoteAddress) ||
       !/^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{1,5})?$/i.test(host))) {
     throw new HttpError(403,'forbidden','Administração HTTP disponível somente neste computador.');
   }
